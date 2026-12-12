@@ -16,6 +16,7 @@ const EmojiPicker = retryableLazy(() => import('emoji-picker-react'));
 import type { EmojiClickData, Theme } from 'emoji-picker-react';
 import { BACKGROUND_PRESETS, getPostBackgroundPreset } from '../../constants/postBackgrounds';
 import { fileExtensionForUpload } from '../../utils/mediaUrls';
+import CertifiedName from '../Profile/CertifiedName';
 
 interface CreatePostProps {
   onPostCreated: (post: Post) => void;
@@ -84,7 +85,8 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
   const compressImage = async (file: File): Promise<File> => {
     const options = {
       maxSizeMB: 1,
-      maxWidthOrHeight: 1920,
+      // X-like long edge (~1600×900 / 1200×675 landscape)
+      maxWidthOrHeight: 1600,
       useWebWorker: true,
       fileType: file.type,
       initialQuality: 0.8,
@@ -435,9 +437,14 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
             className="w-10 h-10 rounded-full object-cover border border-border"
           />
           <div className="flex flex-col">
-            <span className="font-bold text-foreground text-[15px] leading-tight">
-              {user.name || user.username}
-            </span>
+            <CertifiedName
+              name={user.name || user.username}
+              username={user.username}
+              certificationSlug={user.certificationSlug}
+              logoCertified={user.logoCertified}
+              asLink={false}
+              nameClassName="font-bold text-foreground text-[15px] leading-tight"
+            />
             <div className="relative" ref={visibilityRef}>
               <button
                 type="button"
@@ -512,7 +519,7 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
               }}
               className={`p-2 rounded-lg text-white font-bold text-xs w-9 h-9 flex items-center justify-center shadow-sm transition-all ${
                 backgroundIndex !== 0
-                  ? 'ring-2 ring-accent ring-offset-2 ring-offset-background bg-gradient-to-br from-purple-400 to-pink-400'
+                  ? 'ring-2 ring-accent ring-offset-2 ring-offset-background bg-gradient-to-br from-blue-400 to-pink-400'
                   : 'bg-gradient-to-br from-pink-400 via-red-400 to-yellow-400'
               }`}
             >
@@ -555,9 +562,9 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
           <div className="mt-4 border border-border rounded-xl p-2 relative">
             <div className="mb-2 flex items-center gap-2">
               <span className="text-xs font-medium text-muted">Layout:</span>
-              <button type="button" onClick={() => setImageLayout('grid')} className={`p-1.5 rounded-md ${imageLayout === 'grid' ? 'bg-accent text-black shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><LayoutGrid size={14} /></button>
-              <button type="button" onClick={() => setImageLayout('rows')} className={`p-1.5 rounded-md ${imageLayout === 'rows' ? 'bg-accent text-black shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><Rows size={14} /></button>
-              <button type="button" onClick={() => setImageLayout('columns')} className={`p-1.5 rounded-md ${imageLayout === 'columns' ? 'bg-accent text-black shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><Columns size={14} /></button>
+              <button type="button" onClick={() => setImageLayout('grid')} className={`p-1.5 rounded-md ${imageLayout === 'grid' ? 'bg-foreground text-background shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><LayoutGrid size={14} /></button>
+              <button type="button" onClick={() => setImageLayout('rows')} className={`p-1.5 rounded-md ${imageLayout === 'rows' ? 'bg-foreground text-background shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><Rows size={14} /></button>
+              <button type="button" onClick={() => setImageLayout('columns')} className={`p-1.5 rounded-md ${imageLayout === 'columns' ? 'bg-foreground text-background shadow-theme-sm' : 'bg-card hover:bg-card-hover text-muted'}`}><Columns size={14} /></button>
             </div>
             <div className={`grid gap-1 rounded-lg overflow-hidden ${imageLayout === 'grid' ? 'grid-cols-2' : imageLayout === 'rows' ? 'grid-cols-1' : 'grid-cols-2'}`}>
               {imagePreviewUrls.map((url, index) => (
@@ -647,25 +654,25 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
               closeAllDropdowns();
               fileInputRef.current?.click();
             }} className="text-[#45BD62] hover:scale-110 transition-transform">
-              <ImageIcon size={24} strokeWidth={2.5} />
+              <ImageIcon size={28} strokeWidth={2.5} />
             </button>
             <button type="button" onClick={() => {
               closeAllDropdowns();
               handleMediaLibraryOpen();
             }} className="text-[#45BD62] hover:scale-110 transition-transform">
-              <Film size={24} strokeWidth={2.5} />
+              <Film size={28} strokeWidth={2.5} />
             </button>
             <button type="button" onClick={() => toast("Tagging feature coming soon!")} className="text-[#1877F2] hover:scale-110 transition-transform hidden sm:block">
-              <UserPlus size={24} strokeWidth={2.5} />
+              <UserPlus size={28} strokeWidth={2.5} />
             </button>
             <button type="button" onClick={() => toast("Location feature coming soon!")} className="text-[#F35369] hover:scale-110 transition-transform hidden sm:block">
-              <MapPin size={24} strokeWidth={2.5} />
+              <MapPin size={28} strokeWidth={2.5} />
             </button>
             <button type="button" onClick={() => {
               closeAllDropdowns();
               setShowEmojiPicker(true);
             }} className="text-[#F7B928] hover:scale-110 transition-transform">
-              <Smile size={24} strokeWidth={2.5} />
+              <Smile size={28} strokeWidth={2.5} />
             </button>
             <div className="relative">
               <button
@@ -676,7 +683,7 @@ const CreatePost: React.FC<CreatePostProps> = ({ onPostCreated, autoExpand = fal
                 }}
                 className={`w-6 h-6 rounded border-2 ${
                   backgroundIndex !== 0
-                    ? 'border-accent bg-gradient-to-br from-purple-400 to-pink-400'
+                    ? 'border-accent bg-gradient-to-br from-blue-400 to-pink-400'
                     : 'border-dashed border-muted hover:border-foreground'
                 } transition-colors hidden sm:block`}
                 title="Add background"

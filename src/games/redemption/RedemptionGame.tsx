@@ -301,7 +301,7 @@ export default function RedemptionGame() {
             cost = COSTS.intercession;
             if (await spendCredits(cost, "Redemption: Intercession")) {
                 setStats(prev => ({ ...prev, intercessionTokens: prev.intercessionTokens - 1 }));
-                alert("Intercession successful for user: @AnonUser");
+                // Intercession feedback via in-game UI only (no browser alert)
             }
         } else {
             // Already handled checks in UI or insufficient balance handled by spendCredits

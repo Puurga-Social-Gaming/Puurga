@@ -99,8 +99,6 @@ export function getCertification(slug?: string | null): CertificationType | null
   return CERTIFICATION_TYPES.find((c) => c.slug === slug) || null;
 }
 
-import { formatCredits } from '../utils/formatCredits';
-
 export function formatCertPrice(price: number): string {
-  return `${formatCredits(price)} pts`;
+  return `${price.toLocaleString()} pts`;
 }

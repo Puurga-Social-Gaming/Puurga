@@ -194,7 +194,7 @@ export const THREAT_COLORS: Record<string, string> = {
   RISING: 'text-yellow-400',
   DANGEROUS: 'text-orange-400',
   HUNTED: 'text-red-400',
-  LEGENDARY_THREAT: 'text-purple-400',
+  LEGENDARY_THREAT: 'text-blue-400',
 };
 
 export type PurgeTier = 'STABLE' | 'WATCHED' | 'HUNTED' | 'COLLAPSING' | 'GHOSTED';

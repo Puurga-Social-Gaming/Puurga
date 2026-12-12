@@ -7,22 +7,43 @@ import { CreditService } from '../services/creditService';
 const router = express.Router();
 
 router.get('/status', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
-    const status = await PurgatoryEngine.getStatus(userId);
-
-    if (!status) {
-      return res.status(404).json({ error: 'Purgatory status not found' });
-    }
+    const status = (await PurgatoryEngine.getStatus(userId)) || {
+      purgatory_status: false,
+      purgatory_entered_at: null,
+      redemption_progress: 0,
+      redemption_requested: false,
+      redemption_request_at: null,
+      purge_count: 0,
+      survival_state: 'SAFE',
+      reputation_score: 100,
+    };
 
     const progress = await PurgatoryEngine.calculateRedemptionProgress(userId);
 
     res.json({ ...status, progressBreakdown: progress });
   } catch (error) {
     console.error('Error fetching purgatory status:', error);
-    res.status(500).json({ error: 'Failed to fetch purgatory status' });
+    // Soft-fail so the Purgatory page never crashes the UI
+    res.json({
+      purgatory_status: false,
+      purgatory_entered_at: null,
+      redemption_progress: 0,
+      redemption_requested: false,
+      redemption_request_at: null,
+      purge_count: 0,
+      survival_state: 'SAFE',
+      reputation_score: 100,
+      progressBreakdown: {
+        timeSurvived: 0,
+        dailyLogin: 0,
+        profileCompletion: 0,
+        emailVerified: 0,
+        spectating: 0,
+        total: 0,
+      },
+    });
   }
 });
 
@@ -45,30 +66,24 @@ router.post('/request-redemption', auth, async (req: AuthRequest, res) => {
 });
 
 router.get('/requests', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
-
-    const { data: profile } = await supabaseClient
-      .from('profiles')
-      .select('credits, purga_points')
-      .eq('id', userId)
-      .single();
-
-    const credits = Number(profile?.credits ?? profile?.purga_points ?? 0);
+    const { Profile } = await import('../models');
+    const profile = await Profile.findByPk(userId, {
+      attributes: ['id', 'credits', 'purga_points'],
+    });
+    const credits = Number((profile as any)?.credits ?? (profile as any)?.purga_points ?? 0);
 
     // Soft lock: return empty list instead of 403 so the page can load cleanly.
-    // Clients can still show a "need 100 credits" hint via creditsNeeded.
     if (!Number.isFinite(credits) || credits < 100) {
       return res.json([]);
     }
 
     const requests = await PurgatoryEngine.getPendingRequests();
-    res.json(requests);
+    res.json(Array.isArray(requests) ? requests : []);
   } catch (error) {
     console.error('Error fetching redemption requests:', error);
-    res.status(500).json({ error: 'Failed to fetch redemption requests' });
+    res.json([]);
   }
 });
 

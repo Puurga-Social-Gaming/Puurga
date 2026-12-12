@@ -228,8 +228,7 @@ const UserProfile: React.FC = () => {
       }
       loadProfile();
     } catch (err: any) {
-      console.error('Failed to purge user:', err);
-      toast.error(err.response?.data?.error || 'Failed to purge user');
+      toast.error(err.response?.data?.error || err.message || 'Failed to purge user');
     } finally {
       setIsPurging(false);
     }
@@ -289,10 +288,6 @@ const UserProfile: React.FC = () => {
         setBlockedByThem(false);
         toast.success('User unblocked');
       } else {
-        if (!window.confirm(`Block @${profile.username}? They won't be able to message you or interact with your content.`)) {
-          setSocialBusy(false);
-          return;
-        }
         await api.post(`/social/block/${profile.id}`);
         setIsBlocked(true);
         setIsMuted(false);
@@ -377,8 +372,8 @@ const UserProfile: React.FC = () => {
       transition={{ duration: 0.3 }}
       className="min-h-screen bg-background"
     >
-      {/* Cover Photo */}
-      <div className="relative h-48 sm:h-64 bg-gradient-to-br from-gray-500/20 via-background-secondary to-gray-600/20">
+      {/* Cover Photo — X-like 3:1 banner */}
+      <div className="relative w-full aspect-[3/1] max-h-[500px] bg-gradient-to-br from-gray-500/20 via-background-secondary to-gray-600/20 overflow-hidden">
         {profile.coverPhoto && (
           <img
             src={profile.coverPhoto}
@@ -584,8 +579,8 @@ const UserProfile: React.FC = () => {
                   value: profile.postsCount,
                   label: 'Posts',
                   icon: MessageSquare,
-                  tone: 'text-violet-400',
-                  ring: 'hover:border-violet-500/35',
+                  tone: 'text-blue-400',
+                  ring: 'hover:border-blue-500/35',
                 },
                 {
                   key: 'credits',
@@ -725,9 +720,7 @@ const UserProfile: React.FC = () => {
                         >
                           <PurgeIcon
                             size={16}
-                            className={`${purgingPostId === post.id ? 'animate-pulse' : ''} ${
-                              post.purged ? '' : 'grayscale'
-                            }`}
+                            className={purgingPostId === post.id ? 'animate-pulse' : ''}
                           />
                           <span className="text-xs font-medium tabular-nums">{post.purges}</span>
                         </button>

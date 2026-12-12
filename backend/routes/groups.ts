@@ -646,7 +646,9 @@ router.put('/:id', auth, async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'No fields to update' });
     }
 
-    const setClause = keys.map((k) => `"${k}" = :${k}`).join(', ');
+    // Columns allowlisted — values always bound via :replacements (never concatenated)
+    const { buildSafeSetClause, SAFE_GROUP_UPDATE_COLUMNS } = await import('../utils/sqlSafe');
+    const setClause = buildSafeSetClause(keys, SAFE_GROUP_UPDATE_COLUMNS);
     const groupRows = await sequelize.query(
       `UPDATE groups SET ${setClause} WHERE id = :id RETURNING *`,
       {

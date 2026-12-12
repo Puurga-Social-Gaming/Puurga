@@ -64,7 +64,7 @@ const LocationPicker: React.FC<LocationPickerProps> = ({ onLocationSelect, onClo
             <button
               onClick={handleSearch}
               disabled={isSearching}
-              className="px-4 py-2 bg-accent text-black rounded-lg hover:opacity-90 disabled:opacity-50"
+              className="px-4 py-2 bg-foreground text-background rounded-lg hover:opacity-90 disabled:opacity-50"
             >
               {isSearching ? 'Searching...' : <Search size={20} />}
             </button>

@@ -43,24 +43,24 @@ export default function LevelUpAnimation() {
           transition={{ type: 'spring', damping: 15, stiffness: 200 }}
           className="fixed bottom-6 right-6 z-[100] pointer-events-none"
         >
-          <div className="bg-gradient-to-br from-purple-900 via-gray-900 to-gray-900 border-2 border-purple-400 rounded-xl px-6 py-4 shadow-2xl shadow-purple-600/30 backdrop-blur-xl min-w-[240px]">
+          <div className="bg-gradient-to-br from-blue-900 via-gray-900 to-gray-900 border-2 border-blue-400 rounded-xl px-6 py-4 shadow-2xl shadow-blue-600/30 backdrop-blur-xl min-w-[240px]">
             <div className="flex items-center gap-3">
               <motion.div
                 animate={{ rotate: [0, -10, 10, -5, 5, 0], scale: [1, 1.2, 1] }}
                 transition={{ duration: 0.8, ease: 'easeInOut' }}
-                className="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-purple-700 flex items-center justify-center text-2xl font-black text-white shadow-xl shadow-purple-600/40 border border-purple-400/30"
+                className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center text-2xl font-black text-white shadow-xl shadow-blue-600/40 border border-blue-400/30"
               >
                 {levelUp.level}
               </motion.div>
               <div>
-                <p className="text-[10px] text-purple-400 uppercase tracking-widest font-semibold">Level Up!</p>
+                <p className="text-[10px] text-blue-400 uppercase tracking-widest font-semibold">Level Up!</p>
                 <p className="text-base font-bold text-white">{levelUp.title}</p>
                 <p className="text-xs text-gray-400">Level {levelUp.level}</p>
               </div>
             </div>
             {levelUp.bonusCredits && (
-              <div className="mt-2 pt-2 border-t border-purple-500/20 text-center">
-                <p className="text-[10px] text-purple-400">+{levelUp.bonusCredits} bonus credits</p>
+              <div className="mt-2 pt-2 border-t border-blue-500/20 text-center">
+                <p className="text-[10px] text-blue-400">+{levelUp.bonusCredits} bonus credits</p>
               </div>
             )}
           </div>

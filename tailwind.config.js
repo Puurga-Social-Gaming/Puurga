@@ -10,6 +10,7 @@ export default {
         foreground: 'rgb(var(--fg) / <alpha-value>)',
         'foreground-secondary': 'rgb(var(--fg-secondary) / <alpha-value>)',
         muted: 'rgb(var(--muted) / <alpha-value>)',
+        'muted-foreground': 'rgb(var(--muted) / <alpha-value>)',
         'muted-light': 'rgb(var(--muted-light) / <alpha-value>)',
         card: 'rgb(var(--card) / <alpha-value>)',
         'card-hover': 'rgb(var(--card-hover) / <alpha-value>)',

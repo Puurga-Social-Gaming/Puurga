@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { getCertification, type CertificationSlug } from '../../constants/certifications';
 import { useTheme } from '../../context/ThemeContext';
 import logoDark from '../../puurge_img/logo_dark.png';
+import logoWhiteLocal from '../../puurge_img/puurge_white.png';
 
-/** Same dark-theme mark as PuurgaLogo (header) */
+/** Preferred dark-theme mark (remote). Falls back to local if CDN/DNS fails. */
 const LOGO_DARK_THEME =
   'https://vhvxfnxtyrgiydztsonz.supabase.co/storage/v1/object/public/Logos/5dLight.png';
 
@@ -56,7 +57,12 @@ const OfficialLogoBadge: React.FC<{ size: number }> = ({ size }) => {
   const isDark = theme === 'dark';
   const radius = Math.max(4, Math.round(size * 0.22));
   const logoPx = Math.max(10, Math.round(size * 0.72));
-  const src = isDark ? LOGO_DARK_THEME : logoDark;
+  const preferred = isDark ? LOGO_DARK_THEME : logoDark;
+  const [src, setSrc] = useState(preferred);
+
+  React.useEffect(() => {
+    setSrc(isDark ? LOGO_DARK_THEME : logoDark);
+  }, [isDark]);
 
   return (
     <span
@@ -79,6 +85,9 @@ const OfficialLogoBadge: React.FC<{ size: number }> = ({ size }) => {
         className="object-contain block"
         style={{ width: logoPx, height: logoPx }}
         draggable={false}
+        onError={() => {
+          if (isDark && src !== logoWhiteLocal) setSrc(logoWhiteLocal);
+        }}
       />
     </span>
   );

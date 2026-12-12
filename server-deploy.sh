@@ -36,13 +36,32 @@ cd ..
 echo "🏗️  Building backend..."
 cd backend && npm run build && cd ..
 
+echo "🛡️  Running mandatory security / identity suites..."
+cd backend
+npm run test:security || { echo "❌ Security tests failed — aborting deploy"; exit 1; }
+cd ..
+
+echo "🛡️  Verifying locked desktop sidebar widths..."
+npm run verify:layout
+
 echo "🏗️  Building frontend..."
+# Keep previous hashed assets so stale browser indexes still resolve (avoids MIME text/html)
+PREV_ASSETS="/tmp/puurga-assets-prev-$$"
+mkdir -p "$PREV_ASSETS"
+cp -a dist/assets/. "$PREV_ASSETS/" 2>/dev/null || true
 npm run build
+if [ -d "$PREV_ASSETS" ]; then
+  cp -n "$PREV_ASSETS"/* dist/assets/ 2>/dev/null || true
+  rm -rf "$PREV_ASSETS"
+fi
+chmod -R a+rX dist 2>/dev/null || true
 
 # 6. Update Nginx config if changed
+# NOTE: sites-enabled/puurga is a FILE (not a symlink) — must update BOTH paths
 echo "🔧 Updating Nginx config..."
 cp /home/lezoapp/projects/Puurga/nginx-puurga-fixed.conf /etc/nginx/sites-available/puurga 2>/dev/null || true
-sudo nginx -t && sudo systemctl reload nginx || echo "⚠️  Nginx config unchanged or test failed"
+cp /home/lezoapp/projects/Puurga/nginx-puurga-fixed.conf /etc/nginx/sites-enabled/puurga 2>/dev/null || true
+sudo nginx -t && sudo systemctl reload nginx || echo "⚠️  Nginx config unchanged or test failed — run: sudo cp nginx-puurga-fixed.conf /etc/nginx/sites-enabled/puurga && sudo nginx -t && sudo systemctl reload nginx"
 
 # 7. Restart backend
 echo "🔄 Restarting backend..."

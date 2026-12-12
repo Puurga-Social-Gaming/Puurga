@@ -49,41 +49,40 @@ const LanguageScreen: React.FC = () => {
         className="w-full max-w-md"
       >
         <div className="flex items-center gap-3 mb-8">
-          <Globe size={32} style={{ color: 'rgb(var(--accent))' }} />
-          <h1
-            className="text-2xl font-bold"
-            style={{ color: 'rgb(var(--fg))' }}
-          >
+          <Globe size={32} className="text-foreground" />
+          <h1 className="text-2xl font-bold text-foreground">
             {t('onboarding.selectLanguage') || 'Select your language'}
           </h1>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          {LANGUAGES.map((lang, index) => (
-            <motion.button
-              key={lang.code}
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ delay: index * 0.05 }}
-              onClick={() => handleLanguageSelect(lang.code)}
-              disabled={navigating}
-              className="flex items-center justify-between p-4 rounded-xl transition-all group disabled:opacity-50"
-              style={{
-                backgroundColor: selectedLang === lang.code ? 'rgb(var(--accent))' : 'rgb(var(--card))',
-                border: selectedLang === lang.code ? '2px solid rgb(var(--accent))' : '1px solid rgb(var(--border))',
-                color: selectedLang === lang.code ? '#000' : 'rgb(var(--fg))',
-              }}
-            >
-              <div className="text-left">
-                <p className="font-medium" style={{ color: selectedLang === lang.code ? '#000' : 'rgb(var(--fg))' }}>
-                  {lang.nativeName}
-                </p>
-                <p className="text-sm" style={{ color: selectedLang === lang.code ? '#000' : 'rgb(var(--muted))' }}>
-                  {lang.name}
-                </p>
-              </div>
-            </motion.button>
-          ))}
+          {LANGUAGES.map((lang, index) => {
+            const selected = selectedLang === lang.code;
+            return (
+              <motion.button
+                key={lang.code}
+                initial={{ opacity: 0, x: -20 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: index * 0.05 }}
+                onClick={() => handleLanguageSelect(lang.code)}
+                disabled={navigating}
+                className={`flex items-center justify-between p-4 rounded-xl transition-all group disabled:opacity-50 border ${
+                  selected
+                    ? 'bg-foreground text-background border-foreground'
+                    : 'bg-card text-foreground border-border hover:border-foreground/40'
+                }`}
+              >
+                <div className="text-left">
+                  <p className={`font-medium ${selected ? 'text-background' : 'text-foreground'}`}>
+                    {lang.nativeName}
+                  </p>
+                  <p className={`text-sm ${selected ? 'text-background/70' : 'text-muted-foreground'}`}>
+                    {lang.name}
+                  </p>
+                </div>
+              </motion.button>
+            );
+          })}
         </div>
       </motion.div>
     </div>

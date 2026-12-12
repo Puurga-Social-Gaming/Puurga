@@ -73,7 +73,7 @@ const IntroScreen: React.FC = () => {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.9, duration: 0.5 }}
           onClick={handleContinue}
-          className="flex items-center justify-center gap-2 w-full p-4 bg-accent text-black font-medium rounded-xl hover:opacity-90 transition-colors"
+          className="flex items-center justify-center gap-2 w-full p-4 bg-foreground text-background font-medium rounded-xl hover:opacity-90 transition-colors"
         >
           {t('common.continue')}
           <ArrowRight size={20} />

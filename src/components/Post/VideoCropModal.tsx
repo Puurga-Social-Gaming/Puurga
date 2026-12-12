@@ -77,7 +77,7 @@ const VideoCropModal: React.FC<VideoCropModalProps> = ({
             <button
               type="button"
               onClick={onConfirm}
-              className="flex-1 py-2.5 bg-accent text-black rounded-xl font-semibold hover:bg-accent/90 transition-colors"
+              className="flex-1 py-2.5 bg-foreground text-background rounded-xl font-semibold hover:opacity-90 transition-colors"
             >
               Use First 3 Minutes
             </button>

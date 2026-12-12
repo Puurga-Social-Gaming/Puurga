@@ -44,13 +44,13 @@ const StoryBar: React.FC<StoryBarProps> = ({ onStoryClick, onAddStoryClick }) =>
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const gradients = [
-    'from-orange-500 via-pink-500 to-purple-600',
+    'from-orange-500 via-pink-500 to-blue-600',
     'from-blue-500 via-cyan-400 to-teal-500',
     'from-green-500 via-emerald-400 to-teal-600',
-    'from-purple-600 via-violet-500 to-indigo-600',
+    'from-blue-600 via-blue-500 to-blue-600',
     'from-rose-500 via-red-500 to-orange-500',
     'from-amber-500 via-yellow-500 to-orange-400',
-    'from-indigo-500 via-blue-500 to-cyan-400',
+    'from-blue-500 via-blue-500 to-cyan-400',
     'from-fuchsia-500 via-pink-500 to-rose-500',
   ];
 
@@ -173,7 +173,7 @@ const StoryBar: React.FC<StoryBarProps> = ({ onStoryClick, onAddStoryClick }) =>
           className="flex flex-col items-center gap-1 min-w-[72px] cursor-pointer"
           onClick={handleAddStoryClick}
         >
-          <div className="w-14 h-14 rounded-full p-[2px] bg-gradient-to-br from-orange-500 via-pink-500 to-purple-600 flex items-center justify-center hover:from-orange-400 hover:via-pink-400 hover:to-purple-500 transition-all">
+          <div className="w-14 h-14 rounded-full p-[2px] bg-gradient-to-br from-orange-500 via-pink-500 to-blue-600 flex items-center justify-center hover:from-orange-400 hover:via-pink-400 hover:to-blue-500 transition-all">
             {user?.avatar ? (
               <img
                 src={user.avatar}
@@ -290,7 +290,7 @@ const StoryBar: React.FC<StoryBarProps> = ({ onStoryClick, onAddStoryClick }) =>
               placeholder="What's on your mind?"
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              className="w-full bg-[#2a2a2a] text-white rounded-lg px-3 py-2 mb-3 focus:outline-none focus:ring-2 focus:ring-purple-500"
+              className="w-full bg-[#2a2a2a] text-white rounded-lg px-3 py-2 mb-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
 
             {/* Gradient Picker */}
@@ -333,7 +333,7 @@ const StoryBar: React.FC<StoryBarProps> = ({ onStoryClick, onAddStoryClick }) =>
               <button
                 onClick={handleCreateStory}
                 disabled={!content && !selectedFile}
-                className="flex-1 py-2 bg-gradient-to-r from-orange-500 via-pink-500 to-purple-600 text-white rounded-lg disabled:opacity-50"
+                className="flex-1 py-2 bg-gradient-to-r from-orange-500 via-pink-500 to-blue-600 text-white rounded-lg disabled:opacity-50"
               >
                 Post
               </button>

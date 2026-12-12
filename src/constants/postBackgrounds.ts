@@ -29,7 +29,7 @@ export const BACKGROUND_PRESETS: PostBackgroundPreset[] = [
     type: 'gradient',
     label: 'Ocean',
     value: 5,
-    class: 'bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-600',
+    class: 'bg-gradient-to-br from-blue-500 via-blue-500 to-blue-600',
     textClass: 'text-white',
   },
   {
@@ -51,7 +51,7 @@ export const BACKGROUND_PRESETS: PostBackgroundPreset[] = [
     type: 'gradient',
     label: 'Midnight',
     value: 8,
-    class: 'bg-gradient-to-br from-slate-900 via-indigo-950 to-violet-900',
+    class: 'bg-gradient-to-br from-slate-900 via-blue-950 to-blue-900',
     textClass: 'text-white',
   },
   {
@@ -79,7 +79,7 @@ export const BACKGROUND_PRESETS: PostBackgroundPreset[] = [
     type: 'gradient',
     label: 'Lavender',
     value: 12,
-    class: 'bg-gradient-to-br from-violet-200 via-purple-200 to-fuchsia-200',
+    class: 'bg-gradient-to-br from-blue-200 via-blue-200 to-fuchsia-200',
     textClass: 'text-gray-900',
   },
   {
@@ -116,7 +116,7 @@ export const BACKGROUND_PRESETS: PostBackgroundPreset[] = [
     type: 'gradient',
     label: 'Candy',
     value: 19,
-    class: 'bg-gradient-to-br from-pink-300 via-purple-300 to-indigo-400',
+    class: 'bg-gradient-to-br from-pink-300 via-blue-300 to-blue-400',
     textClass: 'text-gray-900',
   },
   {
@@ -137,7 +137,7 @@ export const BACKGROUND_PRESETS: PostBackgroundPreset[] = [
     type: 'gradient',
     label: 'Velvet',
     value: 22,
-    class: 'bg-gradient-to-br from-purple-900 via-fuchsia-800 to-rose-700',
+    class: 'bg-gradient-to-br from-blue-900 via-fuchsia-800 to-rose-700',
     textClass: 'text-white',
   },
   {

@@ -246,7 +246,7 @@ const MobileSideMenu: React.FC<MobileSideMenuProps> = ({ open, onClose }) => {
                         : 'text-foreground hover:bg-card-hover'
                     } ${item.accent || ''}`}
                   >
-                    <item.icon size={18} className="shrink-0 opacity-90" />
+                    <item.icon size={22} strokeWidth={2.25} className="shrink-0 opacity-90" />
                     <span className="flex-1 truncate text-left">{item.label}</span>
                     {item.badge != null && item.badge > 0 && (
                       <span className="ml-auto bg-red-500 text-white text-[10px] font-semibold rounded-full h-5 min-w-[20px] px-1.5 flex items-center justify-center">
@@ -269,7 +269,7 @@ const MobileSideMenu: React.FC<MobileSideMenuProps> = ({ open, onClose }) => {
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-semibold text-red-500 hover:bg-red-500/10 transition-colors touch-manipulation"
           >
-            <LogOut size={18} className="shrink-0" />
+            <LogOut size={22} strokeWidth={2.25} className="shrink-0" />
             <span>{t('navigation.logout')}</span>
           </button>
         </div>

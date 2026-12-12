@@ -52,7 +52,7 @@ const QuickActions: React.FC = () => {
                 {theme === 'dark' ? (
                   <Sun size={18} className="text-amber-400" />
                 ) : (
-                  <Moon size={18} className="text-indigo-600" />
+                  <Moon size={18} className="text-blue-600" />
                 )}
                 <span>{t(theme === 'dark' ? 'theme.lightMode' : 'theme.darkMode')}</span>
               </div>
@@ -76,11 +76,11 @@ const QuickActions: React.FC = () => {
                     setIsOpen(false);
                   }}
                   className={`w-full flex items-center px-4 py-2 text-left text-sm rounded-md transition-colors ${i18n.language.startsWith(lang.code)
-                      ? 'bg-highlight-light text-accent font-medium'
-                      : 'text-foreground hover:bg-highlight-light'
+                      ? 'bg-foreground text-background font-medium'
+                      : 'text-foreground hover:bg-foreground/5'
                     }`}
                 >
-                  <Globe size={16} className="mr-3 text-muted" />
+                  <Globe size={16} className={`mr-3 ${i18n.language.startsWith(lang.code) ? 'text-background' : 'text-muted'}`} />
                   {lang.name}
                 </button>
               ))}

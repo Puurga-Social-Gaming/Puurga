@@ -102,7 +102,7 @@ const MessageNotificationPopup: React.FC<MessageNotificationPopupProps> = ({
           <div className="mt-3 flex gap-2">
             <button
               onClick={onClick}
-              className="flex-1 px-4 py-2 bg-accent hover:opacity-90 text-black font-medium text-sm rounded-lg transition-colors"
+              className="flex-1 px-4 py-2 bg-foreground hover:opacity-90 text-background font-medium text-sm rounded-lg transition-colors"
             >
               Open Chat
             </button>

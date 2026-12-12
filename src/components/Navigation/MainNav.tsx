@@ -195,7 +195,7 @@ const MainNav: React.FC = () => {
                   ${item.className || ''}
                 `}
               >
-                <item.icon size={18} className="shrink-0" />
+                <item.icon size={22} strokeWidth={2.25} className="shrink-0" />
                 <span className="text-sm font-medium truncate">{item.label}</span>
                 {item.to === '/notifications' && unreadCount > 0 && (
                   <span className="ml-auto bg-red-500 text-white text-[10px] rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center">
@@ -214,7 +214,7 @@ const MainNav: React.FC = () => {
                 onClick={item.onClick}
                 className={`w-full text-left ${navLinkClasses(false)} ${item.className || ''}`}
               >
-                <item.icon size={18} className="shrink-0" />
+                <item.icon size={22} strokeWidth={2.25} className="shrink-0" />
                 <span className="text-sm font-medium truncate">{item.label}</span>
               </button>
             )
@@ -226,7 +226,7 @@ const MainNav: React.FC = () => {
             onClick={handleLogout}
             className="w-full flex items-center gap-3 px-3 py-2.5 border-l-[3px] border-l-transparent text-muted hover:text-foreground hover:bg-highlight-light rounded-lg transition-colors text-sm font-medium"
           >
-            <LogOut size={18} className="shrink-0" />
+            <LogOut size={22} strokeWidth={2.25} className="shrink-0" />
             <span>{t('navigation.logout')}</span>
           </button>
         </div>
@@ -240,10 +240,10 @@ const MainNav: React.FC = () => {
           end
           className={({ isActive }) => `
             flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden
-            ${isActive ? 'text-accent' : 'text-muted-foreground hover:text-foreground'}
+            ${isActive ? 'text-accent' : 'text-muted hover:text-foreground'}
           `}
         >
-          <Home size={18} />
+          <Home size={22} strokeWidth={2.25} />
           <span className="text-[9px] leading-none truncate w-full text-center">{t('navigation.home')}</span>
         </NavLink>
 
@@ -253,10 +253,10 @@ const MainNav: React.FC = () => {
           end
           className={({ isActive }) => `
             flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden
-            ${isActive ? 'text-accent' : 'text-muted-foreground hover:text-foreground'}
+            ${isActive ? 'text-accent' : 'text-muted hover:text-foreground'}
           `}
         >
-          <UserCircle size={18} />
+          <UserCircle size={22} strokeWidth={2.25} />
           <span className="text-[9px] leading-none truncate w-full text-center">{t('navigation.profile')}</span>
         </NavLink>
 
@@ -266,10 +266,10 @@ const MainNav: React.FC = () => {
           end
           className={({ isActive }) => `
             flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden
-            ${isActive ? 'text-accent' : 'text-muted-foreground hover:text-foreground'}
+            ${isActive ? 'text-accent' : 'text-muted hover:text-foreground'}
           `}
         >
-          <Gamepad2 size={18} />
+          <Gamepad2 size={22} strokeWidth={2.25} />
           <span className="text-[9px] leading-none truncate w-full text-center">{t('navigation.games')}</span>
         </NavLink>
 
@@ -279,11 +279,11 @@ const MainNav: React.FC = () => {
           end
           className={({ isActive }) => `
             flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden
-            ${isActive ? 'text-accent' : 'text-muted-foreground hover:text-foreground'}
+            ${isActive ? 'text-accent' : 'text-muted hover:text-foreground'}
           `}
         >
           <span className="relative inline-flex">
-            <MessageSquare size={18} />
+            <MessageSquare size={22} strokeWidth={2.25} />
             {unreadMessages > 0 && (
               <span className="absolute -top-1.5 -right-2 bg-red-500 text-white text-[9px] font-semibold rounded-full h-3.5 min-w-[14px] px-0.5 flex items-center justify-center leading-none">
                 {unreadMessages > 9 ? '9+' : unreadMessages}
@@ -296,9 +296,9 @@ const MainNav: React.FC = () => {
         <button
           ref={moreBtnRef}
           onClick={() => setShowMore(!showMore)}
-          className={`flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden ${showMore ? 'text-accent' : 'text-muted-foreground hover:text-foreground'}`}
+          className={`flex flex-col items-center justify-center gap-1 px-1 py-2 transition-colors relative min-w-0 overflow-hidden ${showMore ? 'text-accent' : 'text-muted hover:text-foreground'}`}
         >
-          <MoreHorizontal size={18} />
+          <MoreHorizontal size={22} strokeWidth={2.25} />
           <span className="text-[9px] leading-none truncate w-full text-center">{t('navigation.more')}</span>
         </button>
       </div>

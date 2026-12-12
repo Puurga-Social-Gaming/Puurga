@@ -18,7 +18,13 @@ import { SurvivalBadge } from '../components/Survival';
 import CertificationBadges from '../components/Profile/CertificationBadges';
 import CertificationPanel from '../components/Profile/CertificationPanel';
 import { DEFAULT_IMAGES } from '../constants/defaultImages';
+import {
+  AVATAR_COMPRESS_EDGE,
+  COVER_COMPRESS_EDGE,
+  IMAGE_MAX_BYTES,
+} from '../constants/mediaLayout';
 import { formatCredits } from '../utils/formatCredits';
+import imageCompression from 'browser-image-compression';
 import CreditTransactionHistory from '../components/Credits/CreditTransactionHistory';
 import CreditTransferPanel from '../components/Credits/CreditTransferPanel';
 import {
@@ -121,13 +127,27 @@ const Profile: React.FC = () => {
       toast.error(t('profile.validImageError'));
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > IMAGE_MAX_BYTES) {
       toast.error(t('profile.imageSizeError'));
       return;
     }
 
+    let uploadFile = file;
+    try {
+      const compressed = await imageCompression(file, {
+        maxSizeMB: type === 'cover' ? 2 : 0.8,
+        maxWidthOrHeight: type === 'cover' ? COVER_COMPRESS_EDGE : AVATAR_COMPRESS_EDGE,
+        useWebWorker: true,
+        fileType: file.type,
+        initialQuality: 0.85,
+      });
+      if (compressed.size <= file.size) uploadFile = compressed;
+    } catch {
+      /* keep original */
+    }
+
     const fd = new FormData();
-    fd.append(type === 'profile' ? 'avatar' : 'coverPhoto', file);
+    fd.append(type === 'profile' ? 'avatar' : 'coverPhoto', uploadFile);
     const endpoint = type === 'profile' ? '/users/profile/avatar' : '/users/profile/cover-photo';
     const toastId = toast.loading(
       `${t('profile.uploading')} ${type === 'cover' ? 'cover' : 'profile'}…`,
@@ -224,7 +244,8 @@ const Profile: React.FC = () => {
     >
       {/* ── Cover ─────────────────────────────────────────────── */}
       <div className="relative w-full group/cover rounded-2xl overflow-hidden border border-border/60 shadow-theme-md">
-        <div className="relative h-44 sm:h-52 md:h-64 lg:h-72 w-full overflow-hidden bg-[var(--bg-secondary)]">
+        {/* X-like banner 1500×500 → 3:1 */}
+        <div className="relative w-full aspect-[3/1] max-h-[500px] overflow-hidden bg-[var(--bg-secondary)]">
           <img
             src={coverSrc}
             alt="Cover"

@@ -20,7 +20,7 @@ const KIND_META: Record<string, { icon: React.ReactNode; label: string; chip: st
   added: { icon: <Sparkles size={13} />, label: 'Added', chip: 'bg-green-500/15 text-green-400' },
   fixed: { icon: <Wrench size={13} />, label: 'Fixed', chip: 'bg-red-500/15 text-red-400' },
   changed: { icon: <RefreshCw size={13} />, label: 'Changed', chip: 'bg-blue-500/15 text-blue-400' },
-  improved: { icon: <TrendingUp size={13} />, label: 'Improved', chip: 'bg-violet-500/15 text-violet-400' },
+  improved: { icon: <TrendingUp size={13} />, label: 'Improved', chip: 'bg-blue-500/15 text-blue-400' },
 };
 
 const WhatsNew: React.FC = () => {

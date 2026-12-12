@@ -22,7 +22,7 @@ const AllianceCard: React.FC<AllianceCardProps> = ({ alliance, onBreak, onSuppor
       case 'BROKEN':
         return 'border-red-500/30 bg-red-500/5';
       case 'BETRAYED':
-        return 'border-purple-500/30 bg-purple-500/5';
+        return 'border-blue-500/30 bg-blue-500/5';
       default:
         return 'border-gray-500/30 bg-gray-500/5';
     }

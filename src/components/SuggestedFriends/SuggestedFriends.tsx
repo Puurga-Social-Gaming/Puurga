@@ -7,6 +7,7 @@ import type { AxiosError } from 'axios';
 import { useMessages } from '../../context/MessagesContext';
 import { DEFAULT_IMAGES } from '../../constants/defaultImages';
 import ProfileLink from '../Profile/ProfileLink';
+import CertifiedName from '../Profile/CertifiedName';
 
 interface ApiError {
   message: string;
@@ -19,6 +20,10 @@ interface SuggestedUser {
   avatar?: string;
   bio?: string;
   requestStatus?: 'pending' | 'accepted' | null;
+  certification_slug?: string | null;
+  certificationSlug?: string | null;
+  logo_certified?: boolean;
+  logoCertified?: boolean;
 }
 
 const SuggestedFriends: React.FC = () => {
@@ -36,12 +41,8 @@ const SuggestedFriends: React.FC = () => {
     try {
       setLoading(true);
 
-      // Check if we have a token
       const token = localStorage.getItem('token');
-      console.log('Token exists:', !!token);
-
       if (!token) {
-        console.warn('No authentication token found');
         setError('Authentication required');
         return;
       }
@@ -127,8 +128,8 @@ const SuggestedFriends: React.FC = () => {
   }
 
   return (
-    <div className="bg-[var(--card)]/90 rounded-xl p-6 border border-[var(--border)]">
-      <h2 className="text-xl font-bold text-[var(--fg)] mb-4">Suggested Friends</h2>
+    <div className="bg-[var(--card)]/90 rounded-xl p-4 border border-[var(--border)] mb-3">
+      <h2 className="text-base font-bold text-[var(--fg)] mb-3">Suggested Friends</h2>
       <div className="space-y-3">
         {suggestions.map((user) => (
           <div key={user.id} className="flex items-center justify-between gap-3">
@@ -150,9 +151,12 @@ const SuggestedFriends: React.FC = () => {
                 )}
               </div>
               <div className="min-w-0">
-                <ProfileLink username={user.username} className="text-[var(--fg)] font-medium block truncate hover:text-accent">
-                  {user.name}
-                </ProfileLink>
+                <CertifiedName
+                  name={user.name}
+                  username={user.username}
+                  user={user}
+                  nameClassName="text-[var(--fg)] font-medium"
+                />
                 <ProfileLink username={user.username} className="text-[var(--muted)] text-xs truncate hover:text-accent block">
                   @{user.username}
                 </ProfileLink>

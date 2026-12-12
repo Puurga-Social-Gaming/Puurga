@@ -8,6 +8,14 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useCredits } from '../../hooks/useCredits';
+import {
+  drawHumanoid,
+  drawAnimal,
+  drawCorpse,
+  drawGunBullet,
+  drawSlashArc,
+  pickEnemyVariant,
+} from './wazaledoSprites';
 
 const ZONES_CONFIG = {
   1: { name: 'Boot Sector (Phase 1)', theme: '#06b6d4', bg: ['#020813', '#051833'], enemyProb: 0.15 },
@@ -293,9 +301,11 @@ export default function App() {
           </div>
           <div className="min-w-0">
             <h1 className="text-base sm:text-xl font-black tracking-wider uppercase bg-clip-text text-transparent bg-gradient-to-r from-white via-orange-400 to-orange-500 truncate">
-              Purga <span className="text-xs sm:text-sm font-light text-orange-500">Shadow Runner</span>
+              Wazaledo
             </h1>
-            <p className="text-[8px] sm:text-[10px] uppercase tracking-widest text-muted hidden sm:block">Tactical Stickman Slicing Engine</p>
+            <p className="text-[9px] sm:text-[11px] uppercase tracking-widest text-muted hidden sm:block">
+              Run · Slash · Survive
+            </p>
           </div>
         </div>
 
@@ -414,119 +424,167 @@ function MainMenu({ setScreen, stats, credits, purgaPoints, equippedSkin }) {
   const { t } = useTranslation();
   const [showHowToPlay, setShowHowToPlay] = useState(false);
 
+  const diagnosticCards = [
+    { key: 'speed', label: t('games.cyberRunner.agilitySpeed'), value: stats.speed, Icon: Zap },
+    { key: 'strength', label: t('games.cyberRunner.bladeStrength'), value: stats.strength, Icon: Sword },
+    { key: 'health', label: t('games.cyberRunner.integrityShield'), value: stats.health, Icon: Heart },
+    { key: 'luck', label: t('games.cyberRunner.solderLuck'), value: stats.luck, Icon: Sparkles },
+  ];
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-w-6xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-8 flex flex-col justify-start sm:justify-center">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-8 items-start lg:items-center">
-        
-        {/* Left column — title + actions */}
-        <div className="lg:col-span-7 space-y-3 sm:space-y-6">
-          <h2 className="text-2xl sm:text-6xl font-black tracking-tight leading-none uppercase">
-            {t('games.cyberRunner.runTitle')}
-          </h2>
-
-          {/* Primary action */}
-          <button 
-            onClick={() => { sfx.playJump(); setScreen('playing'); }}
-            className="w-full sm:w-auto px-6 sm:px-8 py-3 sm:py-4 bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 text-black font-extrabold text-base sm:text-lg uppercase tracking-wider rounded-lg shadow-xl shadow-orange-500/25 transform active:scale-95 transition-all flex items-center justify-center space-x-3 animate-pulse"
-          >
-            <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-black stroke-black" />
-            <span>{t('games.cyberRunner.launchRun')}</span>
-          </button>
-
-          {/* Secondary actions — compact grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-            <button 
-              onClick={() => { sfx.playCoin(); setScreen('upgrades'); }}
-              className="flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-card hover:bg-card-hover border border-border-light hover:border-orange-500/30 text-foreground font-bold rounded-lg transition-all text-sm"
-            >
-              <Shield className="w-4 h-4 text-orange-500 shrink-0" />
-              <span className="truncate">{t('games.cyberRunner.cyberTechLabs')}</span>
-            </button>
-
-            <button 
-              onClick={() => { sfx.playCoin(); setScreen('cosmetics'); }}
-              className="flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-card hover:bg-card-hover border border-border-light hover:border-orange-500/30 text-foreground font-bold rounded-lg transition-all text-sm"
-            >
-              <ShoppingBag className="w-4 h-4 text-orange-500 shrink-0" />
-              <span className="truncate">{t('games.cyberRunner.cosmeticStore')}</span>
-            </button>
-
-            <button 
-              onClick={() => { sfx.playCoin(); setScreen('challenges'); }}
-              className="flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-card hover:bg-card-hover border border-border-light hover:border-orange-500/30 text-foreground font-bold rounded-lg transition-all text-sm"
-            >
-              <Award className="w-4 h-4 text-orange-500 shrink-0" />
-              <span className="truncate">{t('games.cyberRunner.challenges')}</span>
-            </button>
-
-            <button 
-              onClick={() => setShowHowToPlay(!showHowToPlay)}
-              className="flex items-center gap-2 px-3 sm:px-4 py-2.5 sm:py-3 bg-card hover:bg-card-hover border border-border-light hover:border-orange-500/30 text-foreground font-bold rounded-lg transition-all text-sm"
-            >
-              <Info className="w-4 h-4 text-orange-500 shrink-0" />
-              <span className="truncate">{t('games.cyberRunner.howToPlay', 'How to Play')}</span>
-              <ChevronRight className={`w-3 h-3 ml-auto transition-transform ${showHowToPlay ? 'rotate-90' : ''}`} />
-            </button>
-          </div>
-
-          {/* Collapsible How to Play */}
-          {showHowToPlay && (
-            <div className="p-3 bg-card/50 rounded-lg border border-border text-xs text-muted space-y-2 animate-in slide-in-from-top-2">
-              <p><strong className="text-orange-400">{t('games.cyberRunner.controlsTitle')}</strong> {t('games.cyberRunner.controlsDesc')}</p>
-              <p className="text-neutral-500">{t('games.cyberRunner.description')}</p>
+    <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain w-full">
+      <div className="max-w-5xl mx-auto w-full px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
+        {/* Hero */}
+        <section className="relative overflow-hidden rounded-2xl border border-orange-500/20 bg-gradient-to-br from-card via-background to-orange-950/20 px-5 sm:px-8 py-7 sm:py-10">
+          <div
+            className="pointer-events-none absolute inset-0 opacity-40"
+            style={{
+              backgroundImage:
+                'radial-gradient(ellipse at 20% 0%, rgba(249,115,22,0.28), transparent 55%), radial-gradient(ellipse at 90% 80%, rgba(6,182,212,0.12), transparent 45%)',
+            }}
+          />
+          <div className="relative space-y-5 sm:space-y-6 max-w-2xl">
+            <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em] text-orange-400/90">
+              Wazaledo
+            </p>
+            <h2 className="text-[1.65rem] sm:text-5xl font-black tracking-tight leading-[1.05] uppercase text-foreground">
+              {t('games.cyberRunner.runTitle')}
+            </h2>
+            <p className="text-sm sm:text-base text-muted leading-relaxed max-w-xl">
+              {t(
+                'games.cyberRunner.description',
+                'Run, slash, and slide through five network phases. Upgrade gear, beat challenges, climb the board.'
+              )}
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.playJump();
+                  setScreen('playing');
+                }}
+                className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-xl bg-foreground text-background font-extrabold text-sm sm:text-base uppercase tracking-wide shadow-lg shadow-orange-500/15 hover:opacity-90 active:scale-[0.98] transition-all"
+              >
+                <Play className="w-5 h-5 fill-current" />
+                {t('games.cyberRunner.launchRun')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sfx.playCoin();
+                  setScreen('upgrades');
+                }}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-border bg-card/70 hover:bg-card-hover text-foreground font-semibold text-sm transition-colors"
+              >
+                <Target className="w-4 h-4 text-orange-500" />
+                {t('games.cyberRunner.checkProgress', 'Check progress')}
+              </button>
             </div>
-          )}
-        </div>
-
-        {/* Right column — stats + progress */}
-        <div className="lg:col-span-5 space-y-3 sm:space-y-4">
-          {/* Compact stats row */}
-          <div className="bg-gradient-to-b from-card to-background p-3 sm:p-5 rounded-xl border border-border">
-            <div className="flex justify-between items-center mb-2 sm:mb-3">
-              <span className="text-xs uppercase text-muted tracking-wider flex items-center gap-1.5 font-bold">
-                <User className="w-4 h-4 text-orange-500" /> {t('games.cyberRunner.diagnostics')}
+            <div className="flex flex-wrap gap-3 text-xs sm:text-sm text-muted pt-1">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/50 px-3 py-1">
+                <Coins className="w-3.5 h-3.5 text-orange-400" />
+                {credits} {t('games.cyberRunner.credits', 'credits')}
               </span>
-              <span className="text-[10px] text-orange-500 font-mono">{t('games.cyberRunner.active', { skin: equippedSkin })}</span>
-            </div>
-            
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 text-sm">
-              <div className="bg-card/80 p-1.5 sm:p-2.5 rounded border border-border text-center">
-                <p className="text-[9px] sm:text-xs text-muted">{t('games.cyberRunner.agilitySpeed')}</p>
-                <div className="flex items-center justify-center gap-1 font-mono font-bold mt-0.5 sm:mt-1 text-orange-300 text-xs sm:text-sm">
-                  <Zap className="w-3 h-3" /> {stats.speed}
-                </div>
-              </div>
-              <div className="bg-card/80 p-1.5 sm:p-2.5 rounded border border-border text-center">
-                <p className="text-[9px] sm:text-xs text-muted">{t('games.cyberRunner.bladeStrength')}</p>
-                <div className="flex items-center justify-center gap-1 font-mono font-bold mt-0.5 sm:mt-1 text-orange-300 text-xs sm:text-sm">
-                  <Sword className="w-3 h-3" /> {stats.strength}
-                </div>
-              </div>
-              <div className="bg-card/80 p-1.5 sm:p-2.5 rounded border border-border text-center">
-                <p className="text-[9px] sm:text-xs text-muted">{t('games.cyberRunner.integrityShield')}</p>
-                <div className="flex items-center justify-center gap-1 font-mono font-bold mt-0.5 sm:mt-1 text-orange-300 text-xs sm:text-sm">
-                  <Heart className="w-3 h-3" /> {stats.health}
-                </div>
-              </div>
-              <div className="bg-card/80 p-1.5 sm:p-2.5 rounded border border-border text-center">
-                <p className="text-[9px] sm:text-xs text-muted">{t('games.cyberRunner.solderLuck')}</p>
-                <div className="flex items-center justify-center gap-1 font-mono font-bold mt-0.5 sm:mt-1 text-orange-300 text-xs sm:text-sm">
-                  <Sparkles className="w-3 h-3" /> {stats.luck}
-                </div>
-              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/50 px-3 py-1">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                {purgaPoints} {t('games.cyberRunner.points', 'points')}
+              </span>
             </div>
           </div>
+        </section>
 
-          {/* Check Progress — prominent on mobile */}
-          <button 
-            onClick={() => { sfx.playCoin(); setScreen('upgrades'); }}
-            className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30 text-orange-400 font-bold rounded-lg transition-all text-sm"
-          >
-            <Target className="w-4 h-4" />
-            <span>{t('games.cyberRunner.checkProgress', 'Check My Progress')}</span>
-            <ChevronRight className="w-4 h-4 ml-auto" />
-          </button>
-        </div>
+        {/* Hub actions */}
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          {[
+            {
+              label: t('games.cyberRunner.cyberTechLabs'),
+              Icon: Shield,
+              onClick: () => {
+                sfx.playCoin();
+                setScreen('upgrades');
+              },
+            },
+            {
+              label: t('games.cyberRunner.cosmeticStore'),
+              Icon: ShoppingBag,
+              onClick: () => {
+                sfx.playCoin();
+                setScreen('cosmetics');
+              },
+            },
+            {
+              label: t('games.cyberRunner.challenges'),
+              Icon: Award,
+              onClick: () => {
+                sfx.playCoin();
+                setScreen('challenges');
+              },
+            },
+            {
+              label: t('games.cyberRunner.howToPlay', 'How to Play'),
+              Icon: Info,
+              onClick: () => setShowHowToPlay(!showHowToPlay),
+              active: showHowToPlay,
+            },
+          ].map(({ label, Icon, onClick, active }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={onClick}
+              className={`flex flex-col items-start gap-2.5 p-3.5 sm:p-4 rounded-xl border text-left transition-all ${
+                active
+                  ? 'border-orange-500/40 bg-orange-500/10'
+                  : 'border-border bg-card hover:bg-card-hover hover:border-orange-500/25'
+              }`}
+            >
+              <Icon className="w-5 h-5 text-orange-500" />
+              <span className="text-xs sm:text-sm font-semibold text-foreground leading-snug">
+                {label}
+              </span>
+            </button>
+          ))}
+        </section>
+
+        {showHowToPlay && (
+          <div className="rounded-xl border border-border bg-card/80 p-4 sm:p-5 text-sm text-muted space-y-2">
+            <p>
+              <strong className="text-orange-400">{t('games.cyberRunner.controlsTitle')}</strong>{' '}
+              {t('games.cyberRunner.controlsDesc')}
+            </p>
+            <p>{t('games.cyberRunner.description')}</p>
+          </div>
+        )}
+
+        {/* Diagnostics */}
+        <section className="rounded-2xl border border-border bg-card/60 p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <User className="w-4 h-4 text-orange-500" />
+              <h3 className="text-sm sm:text-base font-bold text-foreground">
+                {t('games.cyberRunner.diagnostics')}
+              </h3>
+            </div>
+            <span className="text-[11px] sm:text-xs font-mono text-orange-400 bg-orange-500/10 border border-orange-500/20 rounded-full px-2.5 py-1">
+              {t('games.cyberRunner.active', { skin: equippedSkin })}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+            {diagnosticCards.map(({ key, label, value, Icon }) => (
+              <div
+                key={key}
+                className="rounded-xl border border-border bg-background/70 px-3 py-3.5 text-center"
+              >
+                <p className="text-[11px] sm:text-xs text-muted leading-snug min-h-[2.2em] flex items-center justify-center">
+                  {label}
+                </p>
+                <div className="mt-2 flex items-center justify-center gap-1.5 font-mono font-bold text-base sm:text-lg text-orange-300">
+                  <Icon className="w-4 h-4" />
+                  {value}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       </div>
     </div>
   );
@@ -562,6 +620,7 @@ function GameArena({
     running: true,
     player: null,
     enemies: [],
+    corpses: [],
     projectiles: [],
     particles: [],
     platforms: [],
@@ -732,9 +791,11 @@ function GameArena({
       { x: 1300, y: floorY - 20, width: 1000, height: platH + 20 }
     ];
 
-    // Gentle introduction enemies
+    // Gentle introduction enemies + one animal
+    gameStateRef.current.corpses = [];
     gameStateRef.current.enemies = [
       { x: 700, y: floorY - 60, width: 35, height: 60, hp: 40, maxHp: 40, type: 'crawler', speed: -1.0, animFrame: 0, color: '#06b6d4' },
+      { x: 1100, y: floorY - 48, width: 56, height: 48, hp: 50, maxHp: 50, type: 'wolf', speed: -1.5, animFrame: 0, color: '#64748b' },
       { x: 1600, y: floorY - 75, width: 35, height: 60, hp: 45, maxHp: 45, type: 'crawler', speed: -1.2, animFrame: 0, color: '#06b6d4' }
     ];
 
@@ -1053,37 +1114,20 @@ function GameArena({
           state.hazards.push({ x: itemX + 30, y: nextPlatY - 15, width: 35, height: 15 });
         }
 
-        // Hostiles (Gentler spawn counts early)
+        // Hostiles — humanoids + animals (2.5D sprites)
         if (Math.random() < spawnEnemiesProb) {
-          const randType = Math.random();
-          let eType = 'crawler';
-          let eHp = 40;
-          let color = '#06b6d4';
-          let customHeight = 60;
-
-          if (state.phase > 2 && randType > 0.8) {
-            eType = 'titan';
-            eHp = 100;
-            color = '#ef4444';
-            customHeight = 75;
-          } else if (state.phase > 1 && randType > 0.45) {
-            eType = 'hunter';
-            eHp = 60;
-            color = '#f59e0b';
-            customHeight = 60;
-          }
-
+          const variant = pickEnemyVariant(state.phase, Math.random());
           state.enemies.push({
             x: itemX,
-            y: nextPlatY - customHeight,
-            width: eType === 'titan' ? 42 : 32,
-            height: customHeight,
-            hp: eHp,
-            maxHp: eHp,
-            type: eType,
-            speed: eType === 'hunter' ? -2.0 : eType === 'crawler' ? -1.4 : -0.7,
-            animFrame: 0,
-            color: color
+            y: nextPlatY - variant.height,
+            width: variant.width,
+            height: variant.height,
+            hp: variant.hp,
+            maxHp: variant.hp,
+            type: variant.type,
+            speed: variant.speed,
+            animFrame: Math.random() * 10,
+            color: variant.color,
           });
         }
 
@@ -1159,6 +1203,19 @@ function GameArena({
           state.slowMoFactor = 0.12;
           setTimeout(() => { state.slowMoFactor = 1.0; }, 180);
 
+          if (!state.corpses) state.corpses = [];
+          state.corpses.push({
+            x: enemy.x,
+            y: enemy.y + enemy.height * 0.35,
+            width: enemy.width,
+            height: enemy.height,
+            kind: enemy.type,
+            color: enemy.color,
+            life: 2.8,
+            maxLife: 2.8,
+            flip: Math.random() > 0.5,
+          });
+
           for (let i = 0; i < 12; i++) {
             state.particles.push({
               x: enemy.x + 15,
@@ -1174,7 +1231,8 @@ function GameArena({
       }
 
       if (checkAABB(player, enemy) && player.invincibilityTimer <= 0 && player.state !== 'slash') {
-        const dmg = enemy.type === 'titan' ? 30 : 15;
+        const dmg =
+          enemy.type === 'titan' ? 30 : enemy.type === 'boar' ? 22 : enemy.type === 'wolf' ? 18 : 15;
         player.hp -= dmg;
         player.invincibilityTimer = 0.8;
         state.screenShake = 14;
@@ -1234,6 +1292,19 @@ function GameArena({
 
               state.slowMoFactor = 0.12;
               setTimeout(() => { state.slowMoFactor = 1.0; }, 180);
+
+              if (!state.corpses) state.corpses = [];
+              state.corpses.push({
+                x: enemy.x,
+                y: enemy.y + enemy.height * 0.35,
+                width: enemy.width,
+                height: enemy.height,
+                kind: enemy.type,
+                color: enemy.color,
+                life: 2.8,
+                maxLife: 2.8,
+                flip: Math.random() > 0.5,
+              });
 
               for (let i = 0; i < 12; i++) {
                 state.particles.push({
@@ -1334,6 +1405,16 @@ function GameArena({
         state.particles.splice(idx, 1);
       }
     });
+
+    // Corpses fade out
+    if (state.corpses) {
+      state.corpses.forEach((c) => {
+        c.life -= actualDt;
+      });
+      state.corpses = state.corpses.filter(
+        (c) => c.life > 0 && c.x + c.width > state.cameraX - 120
+      );
+    }
 
     // Clean up past frames
     state.platforms = state.platforms.filter(p => p.x + p.width > state.cameraX - 250);
@@ -1592,83 +1673,70 @@ function GameArena({
       }
     });
 
-    // Render Projectiles (bullets)
+    // Fallen bodies
+    if (state.corpses) {
+      state.corpses.forEach((corpse) => drawCorpse(ctx, corpse));
+    }
+
+    // Projectiles (energy bolts)
     if (state.projectiles && state.projectiles.length > 0) {
-      state.projectiles.forEach(bullet => {
-        ctx.save();
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = bullet.color;
-        ctx.fillStyle = bullet.color;
-        // Draw bullet as a glowing rectangle (compatible with all browsers)
-        const bx = bullet.x;
-        const by = bullet.y - bullet.height / 2;
-        const bw = bullet.width;
-        const bh = bullet.height;
-        ctx.fillRect(bx, by, bw, bh);
-        // Add a bright core
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(bx + 2, by + 1, bw - 4, bh - 2);
-        ctx.restore();
+      state.projectiles.forEach((bullet) => {
+        drawGunBullet(ctx, bullet.x, bullet.y, bullet.width + 6, Math.max(6, bullet.height), bullet.color);
       });
     }
 
-    // Render physical enemies marching loop
-    state.enemies.forEach(enemy => {
-      ctx.strokeStyle = enemy.color;
-      ctx.lineWidth = 3.5;
-      const ex = enemy.x + enemy.width / 2;
-      const ey = enemy.y + enemy.height / 2;
-      const scale = enemy.height / 60;
-
-      // Enemy Head
-      ctx.beginPath();
-      ctx.arc(ex, ey - 20 * scale, 7 * scale, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Torso
-      ctx.beginPath();
-      ctx.moveTo(ex, ey - 13 * scale);
-      ctx.lineTo(ex, ey + 10 * scale);
-      ctx.stroke();
-
-      // Moving limbs
-      const swing = Math.sin(enemy.animFrame);
-      ctx.beginPath();
-      ctx.moveTo(ex, ey + 10 * scale);
-      ctx.lineTo(ex + swing * 12 * scale, ey + 25 * scale); 
-      ctx.lineTo(ex + swing * 14 * scale + 2, ey + 30 * scale); 
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(ex, ey + 10 * scale);
-      ctx.lineTo(ex - swing * 12 * scale, ey + 25 * scale); 
-      ctx.lineTo(ex - swing * 14 * scale - 2, ey + 30 * scale); 
-      ctx.stroke();
+    // Enemies — 2.5D humanoids + animals
+    state.enemies.forEach((enemy) => {
+      const animal = enemy.type === 'wolf' || enemy.type === 'boar' || enemy.type === 'hawk';
+      if (animal) {
+        drawAnimal(ctx, {
+          x: enemy.x,
+          y: enemy.y,
+          w: enemy.width,
+          h: enemy.height,
+          kind: enemy.type,
+          color: enemy.color,
+          anim: enemy.animFrame,
+        });
+      } else {
+        drawHumanoid(ctx, {
+          x: enemy.x,
+          y: enemy.y,
+          w: enemy.width,
+          h: enemy.height,
+          color: enemy.color,
+          anim: enemy.animFrame,
+          facing: -1,
+          state: 'run',
+          isPlayer: false,
+        });
+      }
+      // HP pip
+      if (enemy.hp < enemy.maxHp) {
+        const barW = enemy.width;
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.fillRect(enemy.x, enemy.y - 8, barW, 4);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(enemy.x, enemy.y - 8, barW * (enemy.hp / enemy.maxHp), 4);
+      }
     });
 
-    // Render Multi-joint Stickman skeleton joints
+    // Player — armed 2.5D fighter (PNG overlay when available)
     const px = player.x + player.width / 2;
     const py = player.y + player.height / 2;
-    const pH = player.height;
 
-    // Glowing Trails 
-    ctx.strokeStyle = equippedTrail === 'Ghost Ice' ? '#22d3ee' : '#f97316';
-    ctx.lineWidth = 3.5;
-    ctx.shadowBlur = state.ghostActive ? 22 : 6;
+    ctx.shadowBlur = state.ghostActive ? 22 : 8;
     ctx.shadowColor = equippedTrail === 'Ghost Ice' ? '#22d3ee' : '#f97316';
 
-    // Character sprite (replaces the procedural stick man).
-    // Falls back to the stick man below until the PNG has decoded.
     const charImg = charImgRef.current;
     if (charImg && charImg.complete && charImg.naturalWidth > 0) {
-      const drawH = player.height * 1.6;
+      const drawH = player.height * 1.55;
       const drawW = drawH * (charImg.naturalWidth / charImg.naturalHeight);
       const drawX = px - drawW / 2;
       const drawY = player.y + player.height - drawH;
 
       ctx.save();
       if (player.invincibilityTimer > 0 || state.ghostActive) {
-        // Flash + glow while invincible / ghosted
         ctx.shadowBlur = 24;
         ctx.shadowColor = player.invincibilityTimer > 0 ? '#f43f5e' : (equippedTrail === 'Ghost Ice' ? '#22d3ee' : '#f97316');
         ctx.globalAlpha = 0.65 + Math.abs(Math.sin(player.animFrame * 10)) * 0.35;
@@ -1676,92 +1744,61 @@ function GameArena({
       ctx.drawImage(charImg, drawX, drawY, drawW, drawH);
       ctx.restore();
 
-      // Slash arc effect (retained from the original attack animation)
+      // Always draw weapon layer on top of sprite for a clear armed look
+      ctx.save();
+      ctx.translate(px + 10, py - 4);
+      ctx.rotate(player.state === 'slash' ? -0.35 : -0.7);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-3, 0, 6, 10);
+      const bladeGrad = ctx.createLinearGradient(0, 0, 0, -34);
+      bladeGrad.addColorStop(0, '#e2e8f0');
+      bladeGrad.addColorStop(1, '#94a3b8');
+      ctx.fillStyle = bladeGrad;
+      ctx.beginPath();
+      ctx.moveTo(-3, 0);
+      ctx.lineTo(3, 0);
+      ctx.lineTo(1.5, -32);
+      ctx.lineTo(0, -36);
+      ctx.lineTo(-1.5, -32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
       if (player.state === 'slash') {
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 8;
-        ctx.beginPath();
-        ctx.arc(px + 20, py, 48, -Math.PI / 4, Math.PI / 3);
-        ctx.stroke();
+        drawSlashArc(ctx, px, py, player.animFrame);
       }
     } else {
-    // Body Skeleton Configuration (fallback while sprite loads)
-    ctx.strokeStyle = player.invincibilityTimer > 0 ? '#f43f5e' : '#ffffff';
-    ctx.lineWidth = 4;
-
-    // Head
-    ctx.beginPath();
-    ctx.arc(px, py - pH / 3, 9, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Spine
-    ctx.beginPath();
-    ctx.moveTo(px, py - pH / 4);
-    ctx.lineTo(px, py + pH / 8);
-    ctx.stroke();
-
-    const cycle = player.animFrame * 1.3;
-
-    if (player.state === 'run') {
-      // Running legs
-      ctx.beginPath();
-      ctx.moveTo(px, py + pH / 8);
-      const kneeX1 = px + Math.sin(cycle) * 16;
-      const kneeY1 = py + pH / 3;
-      ctx.lineTo(kneeX1, kneeY1);
-      ctx.lineTo(kneeX1 + Math.cos(cycle) * 8, py + pH / 2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(px, py + pH / 8);
-      const kneeX2 = px - Math.sin(cycle) * 16;
-      const kneeY2 = py + pH / 3;
-      ctx.lineTo(kneeX2, kneeY2);
-      ctx.lineTo(kneeX2 - Math.cos(cycle) * 8, py + pH / 2);
-      ctx.stroke();
-
-      // Arms swing holding glowing sword
-      ctx.beginPath();
-      ctx.moveTo(px, py - pH / 6);
-      ctx.lineTo(px + 14, py);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#f97316';
-      ctx.beginPath();
-      ctx.moveTo(px + 14, py);
-      ctx.lineTo(px + 36, py - 12);
-      ctx.stroke();
-    } 
-    else if (player.state === 'slide') {
-      ctx.beginPath();
-      ctx.moveTo(px, py + pH / 8);
-      ctx.lineTo(px - 16, py + pH / 4);
-      ctx.lineTo(px - 26, py + pH / 4);
-      ctx.stroke();
-    } 
-    else if (player.state === 'slash') {
-      ctx.beginPath();
-      ctx.moveTo(px, py - pH / 4);
-      ctx.lineTo(px + 32, py + 12);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#f97316';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(px + 10, py, 48, -Math.PI / 4, Math.PI / 3);
-      ctx.stroke();
+      drawHumanoid(ctx, {
+        x: player.x,
+        y: player.y,
+        w: player.width,
+        h: player.height,
+        color: player.invincibilityTimer > 0 ? '#f43f5e' : '#334155',
+        anim: player.animFrame * 1.3,
+        facing: 1,
+        state: player.state || 'run',
+        isPlayer: true,
+        skin: '#e8b896',
+      });
+      if (player.state === 'slash') {
+        drawSlashArc(ctx, px, py, player.animFrame);
+      }
     }
-    else {
+
+    // Scarf trail
+    if (player.scarfPoints && player.scarfPoints.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = equippedTrail === 'Ghost Ice' ? 'rgba(34,211,238,0.75)' : 'rgba(249,115,22,0.7)';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(px, py + pH / 8);
-      ctx.lineTo(px - 12, py + pH / 3);
+      player.scarfPoints.forEach((pt, i) => {
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(px, py + pH / 8);
-      ctx.lineTo(px + 12, py + pH / 3);
-      ctx.stroke();
+      ctx.restore();
     }
-    } // end sprite-fallback stick man
 
     // Draw pursuer firewall threat
     ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';

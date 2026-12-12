@@ -1,0 +1,48 @@
+/*
+ * ═══════════════════════════════════════════════════════════════════════════
+ * LOCKED DESKTOP SIDEBAR WIDTHS — DO NOT SHRINK / REVERT
+ * ═══════════════════════════════════════════════════════════════════════════
+ * Left menu   : +10%  → 242px (lg) / 264px (xl)
+ * Actions rapides (right): ~+40% → 374px (lg) / 432px (xl)
+ *
+ * Compact (80%) scales are derived from the same locked ratios.
+ * Changing these requires an EXPLICIT user request. Deploy verify fails if
+ * these tokens regress. See scripts/verify-desktop-layout.mjs
+ * ═══════════════════════════════════════════════════════════════════════════
+ */
+
+@media (min-width: 1024px) {
+  :root {
+    --desktop-nav-w: 242px !important;
+    --desktop-aside-w: 374px !important;
+  }
+
+  html.desktop-width-compact {
+    --desktop-nav-w: 194px !important;
+    --desktop-aside-w: 317px !important;
+  }
+
+  html.desktop-width-full {
+    --desktop-nav-w: 242px !important;
+    --desktop-aside-w: 374px !important;
+  }
+}
+
+@media (min-width: 1280px) {
+  html.desktop-width-full {
+    --desktop-nav-w: 264px !important;
+    --desktop-aside-w: 432px !important;
+  }
+
+  html.desktop-width-compact {
+    --desktop-nav-w: 207px !important;
+    --desktop-aside-w: 317px !important;
+  }
+}
+
+@media (min-width: 1536px) {
+  html.desktop-width-compact {
+    --desktop-nav-w: 220px !important;
+    --desktop-aside-w: 346px !important;
+  }
+}

@@ -1,8 +1,13 @@
 ﻿import express from 'express';
-import { requireSupabase, requireSupabaseAdmin } from '../config/supabase';
-import { supabaseAuth as auth, AuthRequest } from '../middleware/supabaseAuth';
+import { Op, QueryTypes } from 'sequelize';
+import { auth, AuthRequest } from '../middleware/auth';
+import { Profile, Post, sequelize } from '../models';
 import { normalizeImageUrl } from '../utils/url';
-import { getBidirectionalBlockedIds, getMutedIds } from '../utils/friendRelations';
+import {
+  getAcceptedFriendIds,
+  getBidirectionalBlockedIds,
+  getMutedIds,
+} from '../utils/friendRelations';
 
 const router = express.Router();
 
@@ -11,7 +16,6 @@ const MIN_QUERY_LEN = 2;
 const PEOPLE_LIMIT = 8;
 const POSTS_LIMIT = 8;
 
-/** Strip PostgREST filter metacharacters and ILIKE wildcards */
 function sanitizeSearchQuery(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
@@ -30,11 +34,9 @@ function snippet(text: string, max = 120): string {
 
 /**
  * GET /api/search?q=
- * Authenticated global search: people (profiles) + visible posts.
+ * Authenticated global search: people (profiles) + visible posts (Postgres).
  */
 router.get('/', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const currentUserId = req.user?.id;
     if (!currentUserId) {
@@ -47,62 +49,38 @@ router.get('/', auth, async (req: AuthRequest, res) => {
     }
 
     const pattern = `%${q}%`;
+    const friendIds = new Set(await getAcceptedFriendIds(currentUserId));
 
-    // Friend IDs for ranking
-    const { data: friendships } = await supabaseClient
-      .from('friends')
-      .select('user_id_1, user_id_2')
-      .or(`user_id_1.eq.${currentUserId},user_id_2.eq.${currentUserId}`);
-
-    const friendIds = new Set(
-      (friendships || []).map((f) =>
-        f.user_id_1 === currentUserId ? f.user_id_2 : f.user_id_1,
-      ),
-    );
-
-    const [byUsername, byName, postsRes] = await Promise.all([
-      supabaseClient
-        .from('profiles')
-        .select('id, full_name, username, avatar_url, bio')
-        .ilike('username', pattern)
-        .neq('id', currentUserId)
-        .limit(PEOPLE_LIMIT),
-      supabaseClient
-        .from('profiles')
-        .select('id, full_name, username, avatar_url, bio')
-        .ilike('full_name', pattern)
-        .neq('id', currentUserId)
-        .limit(PEOPLE_LIMIT),
-      supabaseClient
-        .from('posts')
-        .select('id, content, created_at, user_id, media_url')
-        .ilike('content', pattern)
-        .order('created_at', { ascending: false })
-        .limit(40),
+    const [peopleRows, postRows] = await Promise.all([
+      Profile.findAll({
+        where: {
+          id: { [Op.ne]: currentUserId },
+          [Op.or]: [
+            { username: { [Op.iLike]: pattern } },
+            { full_name: { [Op.iLike]: pattern } },
+          ],
+        },
+        attributes: ['id', 'full_name', 'username', 'avatar_url', 'bio', 'certification_slug', 'logo_certified'],
+        limit: PEOPLE_LIMIT * 2,
+      }),
+      sequelize.query(
+        `SELECT id, content, created_at, user_id, media_url, COALESCE(visibility, 'public') AS visibility
+         FROM posts
+         WHERE content ILIKE :pattern
+         ORDER BY created_at DESC
+         LIMIT 40`,
+        { replacements: { pattern }, type: QueryTypes.SELECT }
+      ) as Promise<
+        Array<{
+          id: string;
+          content: string | null;
+          created_at: string;
+          user_id: string;
+          media_url: string | null;
+          visibility: string;
+        }>
+      >,
     ]);
-
-    if (byUsername.error) {
-      console.error('Search username error:', byUsername.error);
-    }
-    if (byName.error) {
-      console.error('Search name error:', byName.error);
-    }
-    if (postsRes.error) {
-      console.error('Search posts error:', postsRes.error);
-    }
-
-    type ProfileRow = {
-      id: string;
-      full_name?: string | null;
-      username?: string | null;
-      avatar_url?: string | null;
-      bio?: string | null;
-    };
-
-    const peopleMap = new Map<string, ProfileRow>();
-    for (const row of [...(byUsername.data || []), ...(byName.data || [])] as ProfileRow[]) {
-      if (row?.id) peopleMap.set(row.id, row);
-    }
 
     const [blockedIds, mutedIds] = await Promise.all([
       getBidirectionalBlockedIds(currentUserId),
@@ -110,6 +88,11 @@ router.get('/', auth, async (req: AuthRequest, res) => {
     ]);
     const blockedSet = new Set(blockedIds);
     const mutedSet = new Set(mutedIds);
+
+    const peopleMap = new Map<string, any>();
+    for (const row of peopleRows as any[]) {
+      if (row?.id) peopleMap.set(row.id, row);
+    }
 
     const people = Array.from(peopleMap.values())
       .filter((p) => !blockedSet.has(p.id))
@@ -122,6 +105,10 @@ router.get('/', auth, async (req: AuthRequest, res) => {
           avatar: normalizeImageUrl(p.avatar_url),
           bio: p.bio ? snippet(p.bio, 80) : '',
           isFriend,
+          certification_slug: p.certification_slug || null,
+          certificationSlug: p.certification_slug || null,
+          logo_certified: Boolean(p.logo_certified),
+          logoCertified: Boolean(p.logo_certified),
         };
       })
       .sort((a, b) => {
@@ -130,18 +117,7 @@ router.get('/', auth, async (req: AuthRequest, res) => {
       })
       .slice(0, PEOPLE_LIMIT);
 
-    type PostRow = {
-      id: string;
-      content?: string | null;
-      created_at?: string;
-      user_id: string;
-      media_url?: string | null;
-      visibility?: string | null;
-    };
-
-    // Prefer public / friends-visible posts; schema may omit visibility column
-    const rawPosts = (postsRes.data || []) as PostRow[];
-    const visiblePosts = rawPosts
+    const visiblePosts = (postRows || [])
       .filter((post) => {
         if (blockedSet.has(post.user_id) || mutedSet.has(post.user_id)) return false;
         const visibility = post.visibility || 'public';
@@ -155,20 +131,21 @@ router.get('/', auth, async (req: AuthRequest, res) => {
       .slice(0, POSTS_LIMIT);
 
     const authorIds = Array.from(new Set(visiblePosts.map((p) => p.user_id).filter(Boolean)));
-    let authorMap = new Map<string, ProfileRow>();
-    if (authorIds.length > 0) {
-      const { data: authors } = await supabaseClient
-        .from('profiles')
-        .select('id, full_name, username, avatar_url')
-        .in('id', authorIds);
-      authorMap = new Map((authors || []).map((a: ProfileRow) => [a.id, a]));
-    }
+    const authors =
+      authorIds.length > 0
+        ? await Profile.findAll({
+            where: { id: authorIds },
+            attributes: ['id', 'full_name', 'username', 'avatar_url', 'certification_slug', 'logo_certified'],
+          })
+        : [];
+    const authorMap = new Map((authors as any[]).map((a) => [a.id, a]));
 
     const posts = visiblePosts.map((post) => {
       const author = authorMap.get(post.user_id);
-      const media = typeof post.media_url === 'string'
-        ? post.media_url.split(',').map((s) => s.trim()).filter(Boolean)
-        : [];
+      const media =
+        typeof post.media_url === 'string'
+          ? post.media_url.split(',').map((s) => s.trim()).filter(Boolean)
+          : [];
       return {
         id: post.id,
         content: snippet(post.content || '', 140),
@@ -179,6 +156,10 @@ router.get('/', auth, async (req: AuthRequest, res) => {
           name: author?.full_name || author?.username || 'User',
           username: author?.username || '',
           avatar: normalizeImageUrl(author?.avatar_url),
+          certification_slug: author?.certification_slug || null,
+          certificationSlug: author?.certification_slug || null,
+          logo_certified: Boolean(author?.logo_certified),
+          logoCertified: Boolean(author?.logo_certified),
         },
       };
     });

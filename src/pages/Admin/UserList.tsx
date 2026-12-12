@@ -50,10 +50,6 @@ const UserList: React.FC = () => {
   };
 
   const handleDeleteUser = async (userId: string) => {
-    if (!window.confirm('Are you sure you want to delete this user? This action cannot be undone.')) {
-      return;
-    }
-
     try {
       setActionInProgress(userId);
       await api.delete(`/admin/users/${userId}`);

@@ -62,7 +62,7 @@ const DashboardAnalyticsCharts: React.FC = () => {
               type="button"
               onClick={() => setRange(r)}
               className={`px-2.5 py-1 text-xs rounded-md font-medium transition-colors ${
-                range === r ? 'bg-accent text-black' : 'text-muted hover:text-foreground'
+                range === r ? 'bg-foreground text-background' : 'text-muted hover:text-foreground'
               }`}
             >
               {r}

@@ -69,19 +69,18 @@ const RootRedirect: React.FC = () => {
   const navigate = useNavigate();
   const { hash, search } = window.location;
 
-  // Always redirect to intro video — intro plays on every launch
-  // (removed hasSeenIntro gate per requirement: intro plays every time)
+  // Intro animation only on first launch
+  if (!localStorage.getItem('hasSeenIntro')) {
+    return <Navigate to="/onboarding/video" replace />;
+  }
 
   // 1. Immediate synchronous check for recovery token
-  // If we see it, don't wait for effects or auth states, just go there.
   if ((hash && hash.includes('type=recovery')) || (search && search.includes('type=recovery'))) {
     console.log('✅ Recovery token detected synchronously! Redirecting to /reset-password');
-    // Pass the hash and search params along so Supabase on the destination page can verify it
     return <Navigate to={`/reset-password${search}${hash}`} replace />;
   }
 
   useEffect(() => {
-    // Proceed quickly — no Supabase auth listener needed anymore
     const timer = setTimeout(() => {
       if (isChecking) setIsChecking(false);
     }, 50);
@@ -92,12 +91,13 @@ const RootRedirect: React.FC = () => {
     return null;
   }
 
-  // If we have an access token (other auth flows), go to login with the token
   if (hash && hash.includes('access_token')) {
     return <Navigate to={`/login${search}${hash}`} replace />;
   }
 
-  return <Navigate to="/onboarding/video" replace />;
+  // Already saw intro — go to login (or home if already authenticated)
+  const hasToken = !!localStorage.getItem('token');
+  return <Navigate to={hasToken ? '/home' : '/login'} replace />;
 };
 
 const PublicSuspense: React.FC = () => (

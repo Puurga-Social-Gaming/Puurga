@@ -23,9 +23,11 @@ const ShareButton: React.FC<ShareButtonProps> = ({
     <div className="relative">
       <button
         onClick={() => setShowShareModal(true)}
-        className="flex items-center gap-1 text-muted hover:text-accent transition-colors"
+        className="h-9 w-9 flex items-center justify-center rounded-full text-muted hover:text-accent hover:bg-accent/8 transition-colors"
+        type="button"
+        aria-label="Share"
       >
-        <Share2 size={16} />
+        <Share2 size={20} />
       </button>
 
       <ShareModal

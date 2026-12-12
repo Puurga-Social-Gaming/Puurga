@@ -149,7 +149,7 @@ const FriendRequestButton: React.FC<FriendRequestButtonProps> = ({
 
   const handleUnfriend = async () => {
     if (isLoading || !targetUserId) return;
-    if (!window.confirm('Remove this friend?')) return;
+    // no browser confirm
     setIsLoading(true);
     try {
       await api.delete(`/friends/${targetUserId}`);
@@ -182,7 +182,7 @@ const FriendRequestButton: React.FC<FriendRequestButtonProps> = ({
         <button
           onClick={handleAccept}
           disabled={isLoading}
-          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs bg-accent text-black hover:opacity-90 disabled:opacity-50 cursor-pointer"
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs bg-foreground text-background hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
           {isLoading ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
           Accept
@@ -241,7 +241,7 @@ const FriendRequestButton: React.FC<FriendRequestButtonProps> = ({
       className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${
         isLoading
           ? 'bg-card text-muted cursor-not-allowed border border-border'
-          : 'bg-accent text-black hover:opacity-90'
+          : 'bg-foreground text-background hover:opacity-90'
       } ${className}`}
     >
       {isLoading ? (

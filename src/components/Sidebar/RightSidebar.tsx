@@ -26,6 +26,7 @@ import PurgeDashboard from './PurgeDashboard';
 import SuggestedFriends from '../SuggestedFriends/SuggestedFriends';
 import CreatePost from '../Post/CreatePost';
 import { DEFAULT_IMAGES } from '../../constants/defaultImages';
+import CertifiedName from '../Profile/CertifiedName';
 
 interface UserStats {
   posts: number;
@@ -147,7 +148,7 @@ const RightSidebar: React.FC = () => {
     >
       <div className="mb-3 min-w-0">
         <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
-          <h2 className="text-sm font-bold text-foreground truncate min-w-0">
+          <h2 className="text-base font-bold text-foreground truncate min-w-0">
             {t('rightSidebar.quickActions', 'Quick Actions')}
           </h2>
           <div className="shrink-0">
@@ -161,10 +162,10 @@ const RightSidebar: React.FC = () => {
                 key={label}
                 to={to}
                 title={label}
-                className="rs-quick-btn min-w-0 flex flex-col items-center justify-center gap-1 px-1.5 py-2.5 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors border border-border hover:border-highlight"
+                className="rs-quick-btn min-w-0 flex flex-col items-center justify-center gap-1.5 px-2 py-3 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors border border-border hover:border-highlight"
               >
-                <Icon size={15} className="text-muted shrink-0" />
-                <span className="text-[10px] font-medium text-center leading-tight line-clamp-2 w-full break-words">
+                <Icon size={17} className="text-muted shrink-0" />
+                <span className="text-xs font-semibold text-center leading-snug line-clamp-2 w-full break-words">
                   {label}
                 </span>
               </Link>
@@ -173,10 +174,10 @@ const RightSidebar: React.FC = () => {
                 key={label}
                 onClick={onClick}
                 title={label}
-                className="rs-quick-btn min-w-0 flex flex-col items-center justify-center gap-1 px-1.5 py-2.5 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors border border-border hover:border-highlight"
+                className="rs-quick-btn min-w-0 flex flex-col items-center justify-center gap-1.5 px-2 py-3 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors border border-border hover:border-highlight"
               >
-                <Icon size={15} className="text-muted shrink-0" />
-                <span className="text-[10px] font-medium text-center leading-tight line-clamp-2 w-full break-words">
+                <Icon size={17} className="text-muted shrink-0" />
+                <span className="text-xs font-semibold text-center leading-snug line-clamp-2 w-full break-words">
                   {label}
                 </span>
               </button>
@@ -186,17 +187,17 @@ const RightSidebar: React.FC = () => {
       </div>
 
       <div className="mb-3 min-w-0">
-        <h2 className="text-sm font-bold text-foreground mb-2 truncate">
+        <h2 className="text-base font-bold text-foreground mb-2 truncate">
           {t('rightSidebar.myProfile', 'My Profile')}
         </h2>
         <Link
           to="/profile"
-          className="flex items-center gap-2.5 hover:bg-highlight-light p-2 rounded-xl transition-colors group border border-transparent hover:border-border min-w-0"
+          className="flex items-center gap-2.5 hover:bg-highlight-light p-2.5 rounded-xl transition-colors group border border-transparent hover:border-border min-w-0"
         >
           <img
             src={user.avatar || DEFAULT_IMAGES.avatar}
             alt={user.name}
-            className="w-9 h-9 rounded-full object-cover shrink-0 border border-border"
+            className="w-10 h-10 rounded-full object-cover shrink-0 border border-border"
             onError={(e) => {
               if (e.currentTarget.src !== DEFAULT_IMAGES.avatar) {
                 e.currentTarget.src = DEFAULT_IMAGES.avatar;
@@ -204,10 +205,16 @@ const RightSidebar: React.FC = () => {
             }}
           />
           <div className="min-w-0 flex-1 overflow-hidden">
-            <p className="font-semibold text-sm text-foreground truncate group-hover:text-accent transition-colors">
-              {user.name}
-            </p>
-            <p className="text-muted text-xs truncate">@{user.username}</p>
+            <CertifiedName
+              name={user.name}
+              username={user.username}
+              certificationSlug={user.certificationSlug}
+              logoCertified={user.logoCertified}
+              asLink={false}
+              nameClassName="font-semibold text-[15px] text-foreground group-hover:text-accent transition-colors"
+              className="max-w-full"
+            />
+            <p className="text-muted text-[13px] truncate">@{user.username}</p>
           </div>
         </Link>
 
@@ -226,12 +233,12 @@ const RightSidebar: React.FC = () => {
             ].map((s) => (
               <div
                 key={s.label}
-                className="min-w-0 text-center px-1 py-2 bg-card rounded-xl border border-border"
+                className="min-w-0 text-center px-1.5 py-2.5 bg-card rounded-xl border border-border"
               >
-                <p className="text-muted text-[9px] uppercase tracking-wide truncate leading-none mb-1">
+                <p className="text-muted text-[11px] uppercase tracking-wide truncate leading-none mb-1.5">
                   {s.label}
                 </p>
-                <p className="text-foreground font-bold text-sm tabular-nums leading-none">{s.value}</p>
+                <p className="text-foreground font-bold text-base tabular-nums leading-none">{s.value}</p>
               </div>
             ))}
           </div>
@@ -240,16 +247,16 @@ const RightSidebar: React.FC = () => {
         <div className="mt-2 space-y-0.5 min-w-0">
           <Link
             to="/profile"
-            className="flex items-center gap-2 px-2.5 py-2 text-foreground/80 hover:text-foreground hover:bg-highlight-light rounded-xl transition-colors text-xs border border-transparent hover:border-border min-w-0"
+            className="flex items-center gap-2 px-2.5 py-2.5 text-foreground/80 hover:text-foreground hover:bg-highlight-light rounded-xl transition-colors text-sm border border-transparent hover:border-border min-w-0"
           >
-            <User size={14} className="shrink-0" />
+            <User size={15} className="shrink-0" />
             <span className="truncate">{t('rightSidebar.viewFullProfile', 'View Full Profile')}</span>
           </Link>
           <Link
             to="/connections"
-            className="flex items-center gap-2 px-2.5 py-2 text-foreground/80 hover:text-foreground hover:bg-highlight-light rounded-xl transition-colors text-xs border border-transparent hover:border-border min-w-0"
+            className="flex items-center gap-2 px-2.5 py-2.5 text-foreground/80 hover:text-foreground hover:bg-highlight-light rounded-xl transition-colors text-sm border border-transparent hover:border-border min-w-0"
           >
-            <Users size={14} className="shrink-0" />
+            <Users size={15} className="shrink-0" />
             <span className="truncate">{t('rightSidebar.myConnections', 'My Connections')}</span>
           </Link>
         </div>
@@ -261,11 +268,11 @@ const RightSidebar: React.FC = () => {
       <PurgeDashboard />
 
       <div className="mb-3 min-w-0" ref={moreRef}>
-        <h2 className="text-sm font-bold text-foreground mb-2 truncate">More</h2>
+        <h2 className="text-base font-bold text-foreground mb-2 truncate">More</h2>
         <button
           type="button"
           onClick={() => setShowMore(!showMore)}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors text-xs font-medium border border-border hover:border-highlight min-w-0"
+          className="w-full flex items-center justify-between gap-2 px-2.5 py-2.5 rounded-xl bg-card hover:bg-highlight-light text-foreground transition-colors text-sm font-medium border border-border hover:border-highlight min-w-0"
         >
           <span className="truncate">More options</span>
           <ChevronDown
@@ -287,7 +294,7 @@ const RightSidebar: React.FC = () => {
                     key={opt.to}
                     to={opt.to}
                     onClick={() => setShowMore(false)}
-                    className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-foreground hover:bg-highlight-light transition-colors min-w-0"
+                    className="flex items-center gap-2 px-2.5 py-2.5 rounded-lg text-sm text-foreground hover:bg-highlight-light transition-colors min-w-0"
                   >
                     <span className="shrink-0 text-muted">{opt.icon}</span>
                     <span className="truncate">{opt.label}</span>
@@ -296,7 +303,7 @@ const RightSidebar: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-red-500 hover:bg-red-500/10 transition-colors"
+                  className="w-full flex items-center gap-2 px-2.5 py-2.5 rounded-lg text-sm text-red-500 hover:bg-red-500/10 transition-colors"
                 >
                   <span className="truncate">Logout</span>
                 </button>

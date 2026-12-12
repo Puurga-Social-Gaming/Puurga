@@ -15,9 +15,12 @@ import api from '../lib/axios';
 import SupabaseVideo from '../components/ui/SupabaseVideo';
 import RichText from '../components/RichText/RichText';
 import ContentTranslator from '../components/ContentTranslator';
+import CertifiedName from '../components/Profile/CertifiedName';
 import { extractUrls } from '../utils/linkParser';
 import ProfileLink from '../components/Profile/ProfileLink';
+import CertificationBadges from '../components/Profile/CertificationBadges';
 import MessageRingtoneSettings from '../components/Messages/MessageRingtoneSettings';
+import { resolveGroupAvatar } from '../constants/groupAvatar';
 
 function formatMessageDateLabel(dateString: string): string {
   const date = new Date(dateString);
@@ -71,12 +74,22 @@ const Messages: React.FC = () => {
     sendTypingStatus,
     setCurrentConversation,
     createConversation,
+    createGroupConversation,
+    updateGroupConversation,
     loadOnlineUsers
   } = useMessages();
 
   const [newMessage, setNewMessage] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [showUserList, setShowUserList] = useState(false);
+  const [groupMode, setGroupMode] = useState(false);
+  const [groupPickIds, setGroupPickIds] = useState<string[]>([]);
+  const [groupName, setGroupName] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [editingGroup, setEditingGroup] = useState(false);
+  const [groupEditName, setGroupEditName] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
+  const groupAvatarInputRef = useRef<HTMLInputElement>(null);
   const [showMobileSidebar, setShowMobileSidebar] = useState(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -86,7 +99,6 @@ const Messages: React.FC = () => {
   const [selectedVideos, setSelectedVideos] = useState<File[]>([]);
   const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
   const [videoPreviewUrls, setVideoPreviewUrls] = useState<string[]>([]);
-  const [playingVideoId, setPlayingVideoId] = useState<string | null>(null);
   const [callType, setCallType] = useState<'video' | 'audio' | null>(null);
   const [callRoomId, setCallRoomId] = useState<string | null>(null);
   const [showMessagePreview, setShowMessagePreview] = useState(false);
@@ -290,10 +302,6 @@ const Messages: React.FC = () => {
     setVideoPreviewUrls(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleVideoClick = (mediaUrl: string) => {
-    setPlayingVideoId(playingVideoId === mediaUrl ? null : mediaUrl);
-  };
-
   const canEditMessage = (createdAt: string) => {
     return Date.now() - new Date(createdAt).getTime() < 15 * 60 * 1000;
   };
@@ -444,13 +452,31 @@ const Messages: React.FC = () => {
     }
   };
 
-  const handleStartConversation = async (selectedUser: typeof onlineUsers[0]) => {
+  const resetNewChatPanel = () => {
+    setGroupMode(false);
+    setGroupPickIds([]);
+    setGroupName('');
+    setCreatingGroup(false);
+  };
+
+  const toggleGroupPick = (userId: string) => {
+    setGroupPickIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  };
+
+  const handlePickUser = async (selectedUser: typeof onlineUsers[0]) => {
+    if (groupMode) {
+      toggleGroupPick(selectedUser.id);
+      return;
+    }
     try {
       const conversation = await createConversation(selectedUser.id);
       if (conversation) {
         setCurrentConversation(conversation);
         setShowUserList(false);
         setShowMobileSidebar(false);
+        resetNewChatPanel();
         await loadOnlineUsers();
       }
     } catch (error) {
@@ -458,9 +484,96 @@ const Messages: React.FC = () => {
     }
   };
 
-  const filteredConversations = conversations.filter(conv =>
-    conv.participants[0]?.full_name?.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const handleStartConversation = handlePickUser;
+
+  const handleCreateGroup = async () => {
+    if (groupPickIds.length < 1) {
+      toast.error('Select at least one person');
+      return;
+    }
+    setCreatingGroup(true);
+    try {
+      const conversation = await createGroupConversation(
+        groupPickIds,
+        groupName.trim() || undefined
+      );
+      if (conversation) {
+        setCurrentConversation(conversation);
+        setShowUserList(false);
+        setShowMobileSidebar(false);
+        resetNewChatPanel();
+        toast.success('Group created');
+      }
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const openGroupEditor = () => {
+    if (!currentConversation?.isGroup) return;
+    setGroupEditName(currentConversation.name || '');
+    setEditingGroup(true);
+    setShowChatMenu(false);
+  };
+
+  const saveGroupProfile = async () => {
+    if (!currentConversation?.isGroup) return;
+    setSavingGroup(true);
+    try {
+      const updated = await updateGroupConversation(currentConversation.id, {
+        name: groupEditName.trim() || undefined,
+      });
+      if (updated) {
+        toast.success('Group updated');
+        setEditingGroup(false);
+      }
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const handleGroupAvatarPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !currentConversation?.isGroup) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image must be under 5MB');
+      return;
+    }
+    setSavingGroup(true);
+    try {
+      let uploadFile = file;
+      try {
+        const compressed = await imageCompression(file, {
+          maxSizeMB: 1,
+          maxWidthOrHeight: 800,
+          useWebWorker: true,
+          fileType: file.type,
+          initialQuality: 0.85,
+        });
+        if (compressed.size <= file.size) uploadFile = compressed;
+      } catch {
+        /* keep original */
+      }
+      const updated = await updateGroupConversation(currentConversation.id, {
+        avatarFile: uploadFile,
+      });
+      if (updated) toast.success('Group photo updated');
+    } finally {
+      setSavingGroup(false);
+    }
+  };
+
+  const filteredConversations = conversations.filter((conv) => {
+    const q = searchTerm.toLowerCase();
+    if (!q) return true;
+    if (conv.name?.toLowerCase().includes(q)) return true;
+    return conv.participants.some(
+      (p) =>
+        p.full_name?.toLowerCase().includes(q) ||
+        p.username?.toLowerCase().includes(q)
+    );
+  });
 
   const handleBackdropClick = (e: React.MouseEvent) => {
     // Dismiss keyboard on mobile when clicking outside input areas
@@ -560,27 +673,57 @@ const Messages: React.FC = () => {
 
   const ConversationItem = ({ conversation, onClick }: any) => {
     const isActive = currentConversation?.id === conversation.id;
-    const participant = conversation.participants[0];
+    const isGroup = Boolean(conversation.isGroup);
+    const others = (conversation.participants || []).filter(
+      (p: any) => p.id && p.id !== user?.id
+    );
+    const participant = others[0] || conversation.participants?.[0];
+    const title = isGroup
+      ? conversation.name ||
+        others
+          .slice(0, 3)
+          .map((p: any) => p.full_name)
+          .filter(Boolean)
+          .join(', ') ||
+        t('messages.groupChat', 'Group chat')
+      : participant?.full_name || t('messages.unknownUser');
     const hasUnread = conversation.unread_count > 0;
 
+    // Use a div (not <button>) so the name ProfileLink is not nested inside a button —
+    // nested interactive elements made most taps open the profile instead of the chat.
     return (
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={onClick}
-        className={`w-full text-left flex items-center gap-3 px-3 py-3 mx-0 rounded-xl cursor-pointer transition-all duration-200 border ${
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick?.();
+          }
+        }}
+        className={`w-full text-left flex items-center gap-3 px-3 py-3.5 sm:py-3 mx-0 rounded-xl cursor-pointer transition-all duration-200 border touch-manipulation ${
           isActive
             ? 'bg-accent/10 border-accent/35 shadow-theme-sm'
-            : 'border-transparent hover:bg-card-hover hover:border-border/60'
+            : 'border-transparent hover:bg-card-hover hover:border-border/60 active:bg-card-hover'
         }`}
       >
         <div className="relative flex-shrink-0">
-          <Avatar
-            src={participant?.avatar_url || ''}
-            alt={participant?.full_name || 'User'}
-            size="md"
-            userId={participant?.id || ''}
-            showOnlineStatus={participant?.show_online_status !== false}
-          />
+          {isGroup ? (
+            <img
+              src={resolveGroupAvatar(conversation.avatar_url)}
+              alt={title}
+              className="w-10 h-10 rounded-full object-cover bg-foreground/10 border border-border"
+            />
+          ) : (
+            <Avatar
+              src={participant?.avatar_url || ''}
+              alt={participant?.full_name || 'User'}
+              size="md"
+              userId={participant?.id || ''}
+              showOnlineStatus={participant?.show_online_status !== false}
+            />
+          )}
           {hasUnread && (
             <span className="absolute -top-0.5 -right-0.5 min-w-[1.15rem] h-[1.15rem] px-1 bg-red-500 rounded-full flex items-center justify-center ring-2 ring-background">
               <span className="text-[10px] font-bold text-white leading-none">
@@ -591,12 +734,29 @@ const Messages: React.FC = () => {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex justify-between items-center gap-2 mb-0.5">
-            <ProfileLink
-              username={participant?.username}
-              className={`text-sm truncate ${hasUnread ? 'font-semibold text-foreground' : 'font-medium text-foreground'} hover:text-accent`}
-            >
-              {participant?.full_name || t('messages.unknownUser')}
-            </ProfileLink>
+            <div className="flex items-center gap-1 min-w-0 max-w-[70%]">
+              {isGroup ? (
+                <span
+                  className={`text-sm truncate ${hasUnread ? 'font-semibold text-foreground' : 'font-medium text-foreground'}`}
+                >
+                  {title}
+                </span>
+              ) : (
+                <ProfileLink
+                  username={participant?.username}
+                  className={`text-sm truncate ${hasUnread ? 'font-semibold text-foreground' : 'font-medium text-foreground'} hover:text-accent`}
+                >
+                  {title}
+                </ProfileLink>
+              )}
+              {!isGroup && (
+                <CertificationBadges
+                  certificationSlug={participant?.certification_slug}
+                  logoCertified={participant?.logo_certified}
+                  size="sm"
+                />
+              )}
+            </div>
             {conversation.latest_message && (
               <span className={`text-[10px] flex-shrink-0 tabular-nums ${hasUnread ? 'text-accent font-medium' : 'text-muted'}`}>
                 {formatConversationTime(conversation.latest_message.created_at)}
@@ -618,7 +778,7 @@ const Messages: React.FC = () => {
             <p className="text-xs text-muted-light italic truncate">No messages yet</p>
           )}
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -627,15 +787,15 @@ const Messages: React.FC = () => {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.3 }}
-      className="flex-1 min-h-0 flex relative h-full max-h-full bg-background text-foreground overflow-hidden"
+      className="flex-1 min-h-0 flex relative h-full max-h-full bg-background text-foreground overflow-hidden touch-pan-y"
       onClick={handleBackdropClick}
     >
       {/* ── Sidebar ─────────────────────────────────────────── */}
       <div
         className={`${showMobileSidebar ? 'flex' : 'hidden'} lg:flex flex-col w-full lg:w-[340px] xl:w-[360px] bg-card/40 border-r border-border z-10 h-full min-h-0 backdrop-blur-sm`}
       >
-        <div className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border flex-shrink-0">
-          <div className="px-4 pt-3 pb-3">
+        <div className="sticky top-0 z-20 bg-background/95 backdrop-blur-md border-b border-border flex-shrink-0 pt-[env(safe-area-inset-top,0px)]">
+          <div className="px-3.5 sm:px-4 pt-3 pb-3">
             <div className="flex items-center justify-between mb-3">
               <div className="min-w-0">
                 <h2 className="text-xl font-bold text-foreground tracking-tight">{t('messages.title')}</h2>
@@ -656,6 +816,7 @@ const Messages: React.FC = () => {
                 </button>
                 <button
                   onClick={() => {
+                    resetNewChatPanel();
                     setShowUserList(true);
                     setShowMobileSidebar(false);
                     loadOnlineUsers();
@@ -838,6 +999,7 @@ const Messages: React.FC = () => {
                     onClick={() => {
                       setShowUserList(false);
                       setShowMobileSidebar(true);
+                      resetNewChatPanel();
                     }}
                     className="lg:hidden p-2 -ml-1 text-muted hover:text-foreground hover:bg-card-hover rounded-xl transition-colors touch-manipulation"
                     aria-label={t('common.close')}
@@ -845,17 +1007,64 @@ const Messages: React.FC = () => {
                     <ChevronLeft size={20} />
                   </button>
                   <h3 className="text-base sm:text-lg font-semibold text-foreground truncate">
-                    {t('messages.startNewConversation')}
+                    {groupMode
+                      ? t('messages.newGroup', 'New group')
+                      : t('messages.startNewConversation')}
                   </h3>
                 </div>
-                <button
-                  onClick={() => setShowUserList(false)}
-                  className="p-2 text-muted hover:text-foreground hover:bg-card-hover rounded-xl transition-colors touch-manipulation"
-                  aria-label={t('common.close')}
-                >
-                  <X size={20} />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroupMode((v) => !v);
+                      setGroupPickIds([]);
+                      setGroupName('');
+                    }}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors touch-manipulation ${
+                      groupMode
+                        ? 'bg-foreground text-background'
+                        : 'text-muted hover:text-foreground hover:bg-card-hover'
+                    }`}
+                  >
+                    {groupMode ? '1:1' : 'Group'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShowUserList(false);
+                      resetNewChatPanel();
+                    }}
+                    className="p-2 text-muted hover:text-foreground hover:bg-card-hover rounded-xl transition-colors touch-manipulation"
+                    aria-label={t('common.close')}
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
               </div>
+
+              {groupMode && (
+                <div className="px-3 sm:px-4 py-3 border-b border-border space-y-2 flex-shrink-0 bg-card/30">
+                  <input
+                    type="text"
+                    value={groupName}
+                    onChange={(e) => setGroupName(e.target.value)}
+                    placeholder={t('messages.groupName', 'Group name (optional)')}
+                    className="w-full bg-input text-foreground rounded-xl px-3 py-2.5 text-sm border border-input-border focus:outline-none focus:ring-2 focus:ring-accent/40"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-muted">
+                      {groupPickIds.length} selected — tap people below
+                    </p>
+                    <button
+                      type="button"
+                      disabled={creatingGroup || groupPickIds.length < 1}
+                      onClick={() => void handleCreateGroup()}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-foreground text-background disabled:opacity-40"
+                    >
+                      {creatingGroup ? 'Creating…' : 'Create group'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4 min-h-0">
                 {loading && onlineUsers.length === 0 ? (
@@ -881,7 +1090,9 @@ const Messages: React.FC = () => {
                           </span>
                         </div>
                         <div className="space-y-1">
-                          {filteredNewChatFriends.map((onlineUser) => (
+                          {filteredNewChatFriends.map((onlineUser) => {
+                            const picked = groupPickIds.includes(onlineUser.id);
+                            return (
                             <div
                               key={onlineUser.id}
                               role="button"
@@ -890,7 +1101,9 @@ const Messages: React.FC = () => {
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter' || e.key === ' ') handleStartConversation(onlineUser);
                               }}
-                              className="w-full flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all hover:bg-card-hover border border-transparent hover:border-border text-left"
+                              className={`w-full flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all hover:bg-card-hover border text-left ${
+                                picked ? 'border-foreground/40 bg-foreground/5' : 'border-transparent hover:border-border'
+                              }`}
                             >
                               <ProfileLink username={onlineUser.username} className="rounded-full shrink-0">
                                 <Avatar
@@ -912,11 +1125,20 @@ const Messages: React.FC = () => {
                                 </div>
                                 <div className="text-xs text-muted truncate">@{onlineUser.username}</div>
                               </div>
-                              <span className="text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                                Friend
-                              </span>
+                              {groupMode ? (
+                                <span className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                                  picked ? 'bg-foreground border-foreground text-background' : 'border-border'
+                                }`}>
+                                  {picked && <Check size={12} />}
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                                  Friend
+                                </span>
+                              )}
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
@@ -1026,46 +1248,81 @@ const Messages: React.FC = () => {
         {!showUserList && currentConversation ? (
           <div className="flex flex-col h-full min-h-0 overflow-hidden">
             {/* Chat header */}
-            <div className="z-20 h-14 sm:h-[64px] px-2 sm:px-5 flex items-center justify-between border-b border-border bg-background/95 backdrop-blur-md flex-shrink-0">
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <div className="z-20 min-h-14 sm:h-[64px] px-2 sm:px-5 flex items-center justify-between border-b border-border bg-background/95 backdrop-blur-md flex-shrink-0 pt-[env(safe-area-inset-top,0px)]">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 py-2 sm:py-0">
                 <button
                   onClick={() => setShowMobileSidebar(true)}
-                  className="lg:hidden p-2 -ml-0.5 text-muted hover:text-foreground hover:bg-card-hover rounded-xl transition-colors touch-manipulation flex-shrink-0"
+                  className="lg:hidden p-2.5 -ml-0.5 text-muted hover:text-foreground hover:bg-card-hover rounded-xl transition-colors touch-manipulation flex-shrink-0"
                   aria-label={t('messages.title')}
                 >
-                  <ChevronLeft size={20} />
+                  <ChevronLeft size={22} />
                 </button>
-                <ProfileLink
-                  username={currentConversation.participants[0]?.username}
-                  className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1 no-underline"
-                >
-                  <Avatar
-                    src={currentConversation.participants[0]?.avatar_url || ''}
-                    alt={currentConversation.participants[0]?.full_name || 'User'}
-                    size="md"
-                    userId={currentConversation.participants[0]?.id || ''}
-                    showOnlineStatus={currentConversation.participants[0]?.show_online_status !== false}
-                  />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <h3 className="font-semibold text-foreground text-sm truncate hover:text-accent transition-colors">
-                        {currentConversation.participants[0]?.full_name || 'Unknown User'}
-                      </h3>
-                      {messages.some((m) => m.is_encrypted && m.content && !m.decrypt_failed) && (
-                        <span
-                          className="inline-flex items-center gap-0.5 text-[10px] text-emerald-500/90 shrink-0"
-                          title="Secure conversation"
-                        >
-                          <Lock size={11} />
-                          <span className="hidden sm:inline">Secure</span>
-                        </span>
-                      )}
+                {currentConversation.isGroup ? (
+                  <button
+                    type="button"
+                    onClick={openGroupEditor}
+                    className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1"
+                  >
+                    <img
+                      src={resolveGroupAvatar(currentConversation.avatar_url)}
+                      alt=""
+                      className="w-10 h-10 rounded-full object-cover bg-foreground/10 border border-border shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h3 className="font-semibold text-foreground text-sm truncate">
+                          {currentConversation.name ||
+                            currentConversation.participants
+                              .map((p) => p.full_name)
+                              .filter(Boolean)
+                              .slice(0, 3)
+                              .join(', ') ||
+                            t('messages.groupChat', 'Group chat')}
+                        </h3>
+                      </div>
+                      <p className="text-[11px] text-muted truncate">
+                        {currentConversation.participants.length} members · Edit
+                      </p>
                     </div>
-                    <p className="text-[11px] text-muted truncate">
-                      @{currentConversation.participants[0]?.username || 'unknown'}
-                    </p>
-                  </div>
-                </ProfileLink>
+                  </button>
+                ) : (
+                  <ProfileLink
+                    username={currentConversation.participants[0]?.username}
+                    className="flex items-center gap-2.5 sm:gap-3 min-w-0 text-left flex-1 no-underline"
+                  >
+                    <Avatar
+                      src={currentConversation.participants[0]?.avatar_url || ''}
+                      alt={currentConversation.participants[0]?.full_name || 'User'}
+                      size="md"
+                      userId={currentConversation.participants[0]?.id || ''}
+                      showOnlineStatus={currentConversation.participants[0]?.show_online_status !== false}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <h3 className="font-semibold text-foreground text-sm truncate hover:text-accent transition-colors">
+                          {currentConversation.participants[0]?.full_name || 'Unknown User'}
+                        </h3>
+                        <CertificationBadges
+                          certificationSlug={currentConversation.participants[0]?.certification_slug}
+                          logoCertified={currentConversation.participants[0]?.logo_certified}
+                          size="sm"
+                        />
+                        {messages.some((m) => m.is_encrypted && m.content && !m.decrypt_failed) && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] text-emerald-500/90 shrink-0"
+                            title="Secure conversation"
+                          >
+                            <Lock size={11} />
+                            <span className="hidden sm:inline">Secure</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted truncate">
+                        @{currentConversation.participants[0]?.username || 'unknown'}
+                      </p>
+                    </div>
+                  </ProfileLink>
+                )}
               </div>
               <div className="flex items-center gap-0.5 flex-shrink-0">
                 <button
@@ -1094,18 +1351,54 @@ const Messages: React.FC = () => {
                     <>
                       <div className="fixed inset-0 z-40" onClick={() => setShowChatMenu(false)} />
                       <div className="absolute right-0 top-full mt-1.5 w-52 bg-card border border-border rounded-xl shadow-theme-lg z-50 py-1 overflow-hidden">
-                        <button
-                          onClick={() => {
-                            const username = currentConversation.participants[0]?.username;
-                            if (username) {
-                              navigate(`/profile/${username}`);
-                              setShowChatMenu(false);
-                            }
-                          }}
-                          className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
-                        >
-                          View Profile
-                        </button>
+                        {currentConversation.isGroup ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={openGroupEditor}
+                              className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
+                            >
+                              Group profile
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowChatMenu(false);
+                                groupAvatarInputRef.current?.click();
+                              }}
+                              className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
+                            >
+                              Change group photo
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setShowChatMenu(false);
+                                const ok = await updateGroupConversation(
+                                  currentConversation.id,
+                                  { clearAvatar: true }
+                                );
+                                if (ok) toast.success('Reset to Puurga logo');
+                              }}
+                              className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
+                            >
+                              Use Puurga logo
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            onClick={() => {
+                              const username = currentConversation.participants[0]?.username;
+                              if (username) {
+                                navigate(`/profile/${username}`);
+                                setShowChatMenu(false);
+                              }
+                            }}
+                            className="w-full text-left px-4 py-2.5 text-sm text-foreground hover:bg-card-hover transition-colors"
+                          >
+                            View Profile
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void openTrash()}
@@ -1123,7 +1416,7 @@ const Messages: React.FC = () => {
 
             {/* Messages */}
             <div
-              className="flex-1 overflow-y-auto overscroll-contain px-2.5 sm:px-5 py-3 sm:py-4 min-h-0"
+              className="flex-1 overflow-y-auto overscroll-y-contain px-3 sm:px-5 py-3 sm:py-4 min-h-0 [-webkit-overflow-scrolling:touch]"
               style={{
                 backgroundImage:
                   'radial-gradient(ellipse at top, rgb(var(--card) / 0.35) 0%, transparent 55%)',
@@ -1200,32 +1493,33 @@ const Messages: React.FC = () => {
                             )}
                           </div>
 
-                          <div
-                            className={`flex flex-col min-w-0 max-w-[82%] sm:max-w-[70%] ${
-                              isFromCurrentUser ? 'items-end' : 'items-start'
-                            }`}
-                          >
+          <div
+            className={`flex flex-col min-w-0 max-w-[88%] sm:max-w-[72%] ${
+              isFromCurrentUser ? 'items-end' : 'items-start'
+            }`}
+          >
                             {!sameSenderAsPrev && !isFromCurrentUser && (
-                              <ProfileLink
+                              <CertifiedName
+                                name={message.from_user?.full_name}
                                 username={message.from_user?.username}
-                                className="text-[11px] font-medium text-muted mb-1 px-1 hover:text-accent"
-                              >
-                                {message.from_user?.full_name}
-                              </ProfileLink>
+                                user={message.from_user}
+                                nameClassName="text-[11px] font-medium text-muted"
+                                className="mb-1 px-1"
+                              />
                             )}
 
                             <div
-                              className={`relative group px-3.5 py-2.5 sm:px-4 sm:py-3 ${bubbleRadius} border shadow-sm break-words ${
+                              className={`relative group px-3.5 py-2.5 sm:px-4 sm:py-3 ${bubbleRadius} border shadow-sm break-words overflow-visible ${
                                 message.is_deleted
                                   ? 'bg-card/60 text-muted border-border border-dashed italic'
                                   : isFromCurrentUser
-                                  ? 'bg-accent text-black border-accent/25 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                                  ? 'bg-foreground text-background border-accent/25 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                                   : 'bg-card text-foreground border-border/80 shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
                               }`}
                             >
                               {!message.is_deleted && (
                                 <div
-                                  className={`absolute -top-2 z-10 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ${
+                                  className={`absolute -top-2 z-10 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity ${
                                     isFromCurrentUser ? 'right-1' : 'left-1'
                                   }`}
                                 >
@@ -1234,7 +1528,7 @@ const Messages: React.FC = () => {
                                     onClick={() =>
                                       setMessageMenuId(messageMenuId === message.id ? null : message.id)
                                     }
-                                    className="p-1 rounded-full bg-card border border-border shadow-sm text-muted hover:text-foreground touch-manipulation"
+                                    className="p-1.5 sm:p-1 rounded-full bg-card border border-border shadow-sm text-muted hover:text-foreground touch-manipulation"
                                     aria-label="Message options"
                                   >
                                     <MoreVertical size={12} />
@@ -1302,7 +1596,7 @@ const Messages: React.FC = () => {
                                       type="button"
                                       onClick={saveEditedMessage}
                                       disabled={editSaving || !editContent.trim()}
-                                      className="text-xs px-2 py-1 rounded bg-accent text-black font-medium disabled:opacity-50"
+                                      className="text-xs px-2 py-1 rounded bg-foreground text-background font-medium disabled:opacity-50"
                                     >
                                       {editSaving ? '...' : t('common.save', 'Save')}
                                     </button>
@@ -1320,7 +1614,7 @@ const Messages: React.FC = () => {
                                       <span>{t('messages.decryptUnavailable', 'Message unavailable on this device')}</span>
                                     </div>
                                   ) : message.content ? (
-                                    <div className="text-[13.5px] sm:text-sm leading-relaxed break-words">
+                                    <div className="text-[15px] sm:text-sm leading-[1.55] break-words whitespace-pre-wrap overflow-visible">
                                       {isFromCurrentUser ||
                                       message.content.startsWith('🔒') ? (
                                         <RichText
@@ -1345,8 +1639,8 @@ const Messages: React.FC = () => {
                                           originalLanguage={message.language || 'en'}
                                           translatedContent={message.translated_content}
                                           translatedLanguage={message.translated_language}
-                                          autoTranslate
-                                          alwaysShowControls
+                                          autoTranslate={false}
+                                          alwaysShowControls={false}
                                           renderContent={(text) => (
                                             <RichText
                                               content={text}
@@ -1372,29 +1666,16 @@ const Messages: React.FC = () => {
                                           .toLowerCase()
                                           .match(/\.(mp4|webm|mov|avi|mkv|flv|wmv)$/);
                                         return isVideo ? (
-                                          <div key={mediaIndex} className="relative overflow-hidden rounded-xl">
-                                            <div
-                                              className="cursor-pointer"
-                                              onClick={() => handleVideoClick(mediaUrl)}
-                                            >
-                                              <SupabaseVideo
-                                                src={mediaUrl}
-                                                controls={playingVideoId === mediaUrl}
-                                                muted={playingVideoId !== mediaUrl}
-                                                playsInline={true}
-                                                autoPlay={playingVideoId === mediaUrl}
-                                                className="w-full h-auto max-h-52 object-cover rounded-xl"
-                                              />
-                                              {playingVideoId !== mediaUrl && (
-                                                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                                                  <div className="w-11 h-11 bg-black/55 rounded-full flex items-center justify-center backdrop-blur-sm">
-                                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="white">
-                                                      <path d="M8 5v14l11-7z" />
-                                                    </svg>
-                                                  </div>
-                                                </div>
-                                              )}
-                                            </div>
+                                          <div key={mediaIndex} className="relative overflow-hidden rounded-xl bg-black min-h-[140px]">
+                                            <SupabaseVideo
+                                              src={mediaUrl}
+                                              controls
+                                              muted
+                                              playsInline
+                                              autoPlay
+                                              loop
+                                              className="w-full h-auto max-h-52 min-h-[140px] object-contain rounded-xl"
+                                            />
                                           </div>
                                         ) : (
                                           <img
@@ -1498,7 +1779,7 @@ const Messages: React.FC = () => {
                                 </button>
                                 {reactionPickerId === message.id && (
                                   <div className="flex gap-0.5 p-1 rounded-full bg-card border border-border shadow-md">
-                                    {['❤️', '👍', '🔥', '😂', '😮', '🎉'].map((emoji) => (
+                                    {['❤️', '👍', '🔥', '😂', '😮', '🎉', '😢', '👏', '💯', '⭐'].map((emoji) => (
                                       <button
                                         key={emoji}
                                         type="button"
@@ -1583,7 +1864,7 @@ const Messages: React.FC = () => {
             )}
 
             {/* Composer — pinned to bottom of chat column (nav hidden while chatting) */}
-            <div className="z-30 px-2.5 sm:px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] border-t border-border bg-background/98 backdrop-blur-md flex-shrink-0">
+            <div className="z-30 px-2.5 sm:px-4 pt-2.5 pb-[max(0.85rem,env(safe-area-inset-bottom,0px))] border-t border-border bg-background/98 backdrop-blur-md flex-shrink-0 supports-[backdrop-filter]:bg-background/90">
               <div className="max-w-3xl mx-auto">
                 {(imagePreviewUrls.length > 0 || videoPreviewUrls.length > 0) && (
                   <div className="mb-2 grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-24 overflow-y-auto">
@@ -1623,12 +1904,12 @@ const Messages: React.FC = () => {
 
                 <form
                   onSubmit={handleSendMessage}
-                  className="flex items-end gap-1.5 sm:gap-2 p-1 rounded-2xl bg-card border border-border shadow-theme-sm focus-within:border-accent/40 focus-within:ring-2 focus-within:ring-accent/15 transition-all"
+                  className="flex items-end gap-1.5 sm:gap-2 p-1.5 rounded-[1.25rem] bg-card border border-border shadow-theme-sm focus-within:border-foreground/25 focus-within:ring-2 focus-within:ring-foreground/10 transition-all"
                 >
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-2.5 text-muted hover:text-foreground hover:bg-card-hover rounded-xl flex-shrink-0 touch-manipulation transition-colors"
+                    className="p-3 sm:p-2.5 text-muted hover:text-foreground hover:bg-card-hover rounded-xl flex-shrink-0 touch-manipulation transition-colors"
                     aria-label="Add media"
                     title="Add media"
                   >
@@ -1650,7 +1931,7 @@ const Messages: React.FC = () => {
                       placeholder={t('messages.messageUserPlaceholder', {
                         username: currentConversation.participants[0]?.full_name || t('messages.user'),
                       })}
-                      className="w-full bg-transparent text-foreground px-1 py-2.5 text-[15px] sm:text-sm focus:outline-none placeholder:text-muted"
+                      className="w-full bg-transparent text-foreground px-1.5 py-3 sm:py-2.5 text-[16px] sm:text-sm focus:outline-none placeholder:text-muted leading-snug"
                       enterKeyHint="send"
                       autoComplete="off"
                     />
@@ -1671,10 +1952,10 @@ const Messages: React.FC = () => {
                       isSending ||
                       (!newMessage.trim() && selectedImages.length === 0 && selectedVideos.length === 0)
                     }
-                    className="bg-foreground text-background p-2.5 rounded-xl hover:opacity-90 transition-all flex-shrink-0 touch-manipulation disabled:opacity-30 disabled:cursor-not-allowed shadow-theme-sm"
+                    className="bg-foreground text-background p-3 sm:p-2.5 rounded-xl hover:opacity-90 transition-all flex-shrink-0 touch-manipulation disabled:opacity-30 disabled:cursor-not-allowed shadow-theme-sm"
                     aria-label={t('messages.sendMessage')}
                   >
-                    {isSending ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
+                    {isSending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
                   </button>
                 </form>
               </div>
@@ -1906,6 +2187,91 @@ const Messages: React.FC = () => {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <input
+        ref={groupAvatarInputRef}
+        type="file"
+        accept="image/jpeg,image/jpg,image/png,image/webp,image/gif"
+        className="hidden"
+        onChange={(e) => void handleGroupAvatarPick(e)}
+      />
+
+      {editingGroup && currentConversation?.isGroup && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/45 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-border bg-card shadow-theme-lg p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-foreground">Group profile</h3>
+                <p className="text-xs text-muted mt-0.5">
+                  Name and photo — default is the Puurga logo
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingGroup(false)}
+                className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-card-hover"
+                aria-label={t('common.close')}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-3">
+              <img
+                src={resolveGroupAvatar(currentConversation.avatar_url)}
+                alt=""
+                className="w-24 h-24 rounded-full object-cover border border-border bg-foreground/5"
+              />
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingGroup}
+                  onClick={() => groupAvatarInputRef.current?.click()}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-foreground text-background disabled:opacity-40"
+                >
+                  Change photo
+                </button>
+                <button
+                  type="button"
+                  disabled={savingGroup}
+                  onClick={async () => {
+                    const ok = await updateGroupConversation(currentConversation.id, {
+                      clearAvatar: true,
+                    });
+                    if (ok) toast.success('Puurga logo restored');
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-border text-foreground hover:bg-card-hover disabled:opacity-40"
+                >
+                  Puurga logo
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-muted uppercase tracking-wide">
+                Group name
+              </label>
+              <input
+                type="text"
+                value={groupEditName}
+                onChange={(e) => setGroupEditName(e.target.value)}
+                maxLength={80}
+                className="mt-1.5 w-full bg-input text-foreground rounded-xl px-3 py-2.5 text-sm border border-input-border focus:outline-none focus:ring-2 focus:ring-accent/40"
+                placeholder="Group name"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={savingGroup || !groupEditName.trim()}
+              onClick={() => void saveGroupProfile()}
+              className="w-full py-2.5 rounded-xl text-sm font-semibold bg-foreground text-background disabled:opacity-40"
+            >
+              {savingGroup ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };

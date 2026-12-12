@@ -48,7 +48,13 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
   const [editedBackgroundIndex, setEditedBackgroundIndex] = useState(post.background_index || 0);
   const [isPurging, setIsPurging] = useState(false);
   const [localPurges, setLocalPurges] = useState(post.purges || 0);
-  const [isPurged, setIsPurged] = useState(post.purged || false);
+  const [isPurged, setIsPurged] = useState(Boolean(post.purged));
+
+  // Keep purge UI in sync when feed refreshes
+  useEffect(() => {
+    setLocalPurges(post.purges || 0);
+    setIsPurged(Boolean(post.purged));
+  }, [post.id, post.purges, post.purged]);
   const { survivalState: mySurvival } = useSurvival();
   const authorState = mySurvival?.current_survival_state || 'SAFE';
   const STATE_ICONS: Record<string, React.ReactNode> = {
@@ -184,7 +190,7 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
 
   const handleDeletePost = async () => {
     if (!isOwner) return;
-    if (!window.confirm(t('post.deleteConfirm'))) return;
+    // no browser confirm
     setShowMenu(false);
     try {
       const response = await api.delete(`/posts/${post.id}`);
@@ -199,15 +205,35 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
   };
 
   const handlePurgeClick = async () => {
-    if (isPurging || isPurged) return;
+    // Same UX as folder 1: explain why own posts can't be purged
+    if (isOwner) {
+      toast.error(t('post.cannotPurgeOwn', 'You cannot purge your own posts'), { duration: 3000 });
+      return;
+    }
+    if (isPurging) return;
+    if (isPurged) {
+      toast.success(t('post.alreadyPurged', 'You have already purged this post'));
+      return;
+    }
+
+    const prevCount = localPurges;
+    // Optimistic feedback so the click always feels alive
+    setIsPurging(true);
+    setIsPurged(true);
+    setLocalPurges(prevCount + 1);
+
     try {
-      setIsPurging(true);
       const response = await api.post(`/posts/${post.id}/purge`);
-      const newPurgeCount = response.data?.purges ?? (localPurges + 1);
+      const newPurgeCount = response.data?.purges ?? prevCount + 1;
       setLocalPurges(newPurgeCount);
       setIsPurged(true);
       if (newPurgeCount >= 5) {
-        toast.error(t('post.purgeThreshold', 'This post has been purged {{count}} times.', { count: newPurgeCount }), { duration: 4000 });
+        toast.error(
+          t('post.purgeThreshold', 'This post has been purged {{count}} times.', {
+            count: newPurgeCount,
+          }),
+          { duration: 4000 }
+        );
       } else {
         toast.success(t('post.purgeDone', 'Purge counted'));
       }
@@ -219,17 +245,20 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
       const message = error.response?.data?.error || error.response?.data?.message;
 
       if (status === 403 && code === 'OWN_POST') {
+        setIsPurged(false);
+        setLocalPurges(prevCount);
         toast.error(t('post.cannotPurgeOwn', 'You cannot purge your own posts'), { duration: 3000 });
       } else if (status === 400 && code === 'ALREADY_PURGED') {
-        toast.success(t('post.alreadyPurged', 'You have already purged this post'));
         setIsPurged(true);
-        if (onUpdate) onUpdate({ ...post, purged: true });
-      } else if (message) {
-        toast.error(message, { duration: 3000 });
-      } else if (status === 500 || !status) {
-        toast.error(t('post.purgeFailed', 'Failed to purge post. Try again.'), { duration: 3000 });
+        toast.success(t('post.alreadyPurged', 'You have already purged this post'));
+        if (onUpdate) onUpdate({ ...post, purged: true, purges: Math.max(prevCount, 1) });
       } else {
-        toast.error(t('post.purgeFailed', 'Failed to purge post'));
+        setIsPurged(false);
+        setLocalPurges(prevCount);
+        toast.error(
+          message || t('post.purgeFailed', 'Failed to purge post. Try again.'),
+          { duration: 3000 }
+        );
       }
     } finally {
       setIsPurging(false);
@@ -419,7 +448,7 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
                     <button onClick={handleCancelEdit} className="px-3 py-1 text-[11px] text-muted hover:text-foreground transition-colors rounded-md" type="button">
                       {t('post.cancel')}
                     </button>
-                    <button onClick={handleSaveEdit} className="px-3 py-1 text-[11px] bg-accent hover:bg-accent-hover text-black rounded-md font-medium transition-colors" type="button">
+                    <button onClick={handleSaveEdit} className="px-3 py-1 text-[11px] bg-foreground hover:opacity-90 text-background rounded-md font-medium transition-colors" type="button">
                       {t('post.save')}
                     </button>
                   </div>
@@ -497,44 +526,26 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
 
           {/* Action bar */}
           <div
-            className="flex items-center justify-between px-3 py-2 mt-2 border-t border-border/20"
+            className="flex items-center justify-between px-3 py-2.5 mt-2 border-t border-border/20"
             data-capture-ignore="true"
           >
-            <div className="flex items-center gap-1">
-              <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  onClick={handlePurgeClick}
-                  disabled={isPurging}
-                  className={`h-7 px-2.5 flex items-center gap-1.5 rounded-full transition-all ${
-                    isPurged ? 'text-accent bg-accent/8' : 'text-muted hover:text-red-400 hover:bg-red-400/8'
-                  } ${isPurging ? 'opacity-50 cursor-not-allowed' : ''}`}
-                  title={t('post.dontLike', "I don't like this")}
-                  type="button"
-                >
-                  <PurgeIcon
-                    size={16}
-                    className={`transition-all ${isPurging ? 'animate-pulse' : ''} ${
-                      isPurged ? 'drop-shadow-[0_0_6px_rgba(var(--accent-rgb),0.5)]' : 'grayscale'
-                    }`}
-                  />
-                  <span className="text-[11.5px] font-medium tabular-nums">{localPurges}</span>
-                </motion.button>
+            <div className="flex items-center gap-1.5">
               <PostReactions postId={post.id} initialReactions={post.reactions || {}} onReactionChange={handleReactionChange} />
               <motion.button
                 ref={commentButtonRef}
                 whileTap={{ scale: 0.92 }}
                 onClick={handleCommentClick}
-                className={`h-7 px-2.5 flex items-center gap-1.5 rounded-full text-muted hover:text-accent transition-all hover:bg-accent/8 ${showComments ? 'text-accent bg-accent/8' : ''}`}
+                className={`h-9 px-3 flex items-center gap-1.5 rounded-full text-muted hover:text-accent transition-all hover:bg-accent/8 ${showComments ? 'text-accent bg-accent/8' : ''}`}
                 type="button"
                 aria-expanded={showComments}
                 aria-label={showComments ? 'Hide comments' : 'Show comments'}
               >
-                <MessageCircle size={16} className={showComments ? 'fill-accent/20' : ''} />
-                <span className="text-[11.5px] font-medium tabular-nums">{commentCount}</span>
+                <MessageCircle size={20} className={showComments ? 'fill-accent/20' : ''} />
+                <span className="text-[12.5px] font-medium tabular-nums">{commentCount}</span>
               </motion.button>
             </div>
 
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-1">
               <motion.button
                 whileTap={{ scale: 0.92 }}
                 onClick={handleTranslateClick}
@@ -545,13 +556,13 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
                     : t('common.viewTranslated', 'Translate')
                 }
                 aria-label={t('common.viewTranslated', 'Translate')}
-                className={`h-7 w-7 flex items-center justify-center rounded-full transition-all ${
+                className={`h-9 w-9 flex items-center justify-center rounded-full transition-all ${
                   isTranslatedView
                     ? 'text-accent bg-accent/10'
                     : 'text-muted hover:text-accent hover:bg-accent/8'
                 }`}
               >
-                <Globe size={16} />
+                <Globe size={20} />
               </motion.button>
 
               <motion.button
@@ -561,14 +572,14 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
                 disabled={isDownloading}
                 title={t('post.downloadPost', 'Download post')}
                 aria-label={t('post.downloadPost', 'Download post')}
-                className={`h-7 w-7 flex items-center justify-center rounded-full text-muted hover:text-accent hover:bg-accent/8 transition-all ${
+                className={`h-9 w-9 flex items-center justify-center rounded-full text-muted hover:text-accent hover:bg-accent/8 transition-all ${
                   isDownloading ? 'opacity-50 cursor-wait' : ''
                 }`}
               >
                 {isDownloading ? (
-                  <Loader2 size={16} className="animate-spin" />
+                  <Loader2 size={20} className="animate-spin" />
                 ) : (
-                  <Download size={16} />
+                  <Download size={20} />
                 )}
               </motion.button>
 
@@ -579,6 +590,33 @@ const Post: React.FC<PostProps> = ({ post, onUpdate, variant = 'feed' }) => {
                 postAuthorAvatar={post.user.avatar}
                 postImages={post.images || []}
               />
+              <motion.button
+                whileTap={{ scale: 0.92 }}
+                onClick={() => void handlePurgeClick()}
+                disabled={isPurging}
+                className={`h-9 px-3 flex items-center gap-1.5 rounded-full transition-all ${
+                  isPurged
+                    ? 'text-accent bg-accent/15 ring-1 ring-accent/30'
+                    : 'text-muted hover:text-red-400 hover:bg-red-400/8'
+                } ${isPurging ? 'opacity-60 cursor-wait' : ''}`}
+                title={
+                  isOwner
+                    ? t('post.cannotPurgeOwn', 'You cannot purge your own posts')
+                    : isPurged
+                      ? t('post.alreadyPurged', 'You have already purged this post')
+                      : t('post.dontLike', "I don't like this")
+                }
+                type="button"
+                aria-label={t('post.dontLike', "I don't like this")}
+              >
+                <PurgeIcon
+                  size={22}
+                  className={`transition-all ${isPurging ? 'animate-pulse' : ''} ${
+                    isPurged ? 'drop-shadow-[0_0_6px_rgba(var(--accent-rgb),0.55)] scale-105' : ''
+                  }`}
+                />
+                <span className="text-[12.5px] font-medium tabular-nums">{localPurges}</span>
+              </motion.button>
             </div>
           </div>
 

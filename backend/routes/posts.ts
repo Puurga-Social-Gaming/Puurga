@@ -61,12 +61,37 @@ router.get('/feed', auth, async (req: AuthRequest, res) => {
       where: { id: userIds }
     });
 
-    // Fetch comment counts
-    const commentCounts = await Comment.findAll({
-      where: { post_id: postIds },
-      attributes: ['post_id'],
-      group: ['post_id']
-    });
+    // Comment counts (stable — previous group query never returned a count)
+    const commentCountRows = (await sequelize.query(
+      `SELECT post_id, COUNT(*)::int AS count
+       FROM comments
+       WHERE post_id IN (:postIds)
+       GROUP BY post_id`,
+      { replacements: { postIds }, type: QueryTypes.SELECT }
+    )) as Array<{ post_id: string; count: number }>;
+
+    // Reactions for this page of posts
+    const reactionRows =
+      postIds.length > 0
+        ? await Reaction.findAll({
+            where: { post_id: postIds as any[] },
+            attributes: ['id', 'post_id', 'user_id', 'type'],
+          })
+        : [];
+
+    // Which posts the viewer already purged
+    let purgedPostIds = new Set<string>();
+    try {
+      if (postIds.length > 0) {
+        const myPurges = await PostPurge.findAll({
+          where: { user_id: currentUserId, post_id: postIds as any[] },
+          attributes: ['post_id'],
+        });
+        purgedPostIds = new Set(myPurges.map((p: any) => p.post_id));
+      }
+    } catch {
+      /* table may be absent in some envs */
+    }
 
     // Fetch survival states for visibility scoring
     const survivalStates = await UserSurvivalState.findAll({
@@ -76,8 +101,36 @@ router.get('/feed', auth, async (req: AuthRequest, res) => {
     // Build maps for quick lookup
     const profileMap = new Map(profiles.map((p: any) => [p.id, p]));
     const usersMap = new Map(users.map((u: any) => [u.id, u]));
-    const commentCountMap = new Map(commentCounts.map((c: any) => [c.post_id, (c as any).count || 0]));
+    const commentCountMap = new Map(
+      commentCountRows.map((c) => [c.post_id, Number(c.count) || 0])
+    );
     const visibilityMap = new Map(survivalStates.map((s: any) => [s.user_id, s.visibility_score || 100]));
+
+    // Collect reactor profile ids for enrichment
+    const reactorIds = Array.from(
+      new Set(reactionRows.map((r: any) => r.user_id).filter(Boolean))
+    );
+    const missingReactorIds = reactorIds.filter((id) => !profileMap.has(id));
+    if (missingReactorIds.length > 0) {
+      const extraProfiles = await Profile.findAll({ where: { id: missingReactorIds as any[] } });
+      extraProfiles.forEach((p: any) => profileMap.set(p.id, p));
+    }
+
+    const reactionsByPost = new Map<string, { [key: string]: { count: number; users: any[] } }>();
+    for (const reaction of reactionRows as any[]) {
+      const postId = reaction.post_id;
+      if (!reactionsByPost.has(postId)) reactionsByPost.set(postId, {});
+      const byType = reactionsByPost.get(postId)!;
+      if (!byType[reaction.type]) byType[reaction.type] = { count: 0, users: [] };
+      byType[reaction.type].count += 1;
+      const rp = profileMap.get(reaction.user_id);
+      byType[reaction.type].users.push({
+        id: reaction.user_id,
+        name: rp?.full_name || '',
+        username: rp?.username || '',
+        avatar: normalizeImageUrl(rp?.avatar_url) || '',
+      });
+    }
 
     // Friends for visibility filtering
     const friendIdList = await getAcceptedFriendIds(currentUserId);
@@ -136,6 +189,14 @@ router.get('/feed', auth, async (req: AuthRequest, res) => {
         .filter(Boolean);
 
       const commentCount = commentCountMap.get(post.id) || 0;
+      const reactions = reactionsByPost.get(post.id) || {};
+      const likeCount = Object.values(reactions).reduce(
+        (sum, r) => sum + (r?.count || 0),
+        0
+      );
+      const likedByMe = Object.values(reactions).some((r) =>
+        (r.users || []).some((u: any) => u.id === currentUserId)
+      );
 
       return {
         id: post.id,
@@ -147,12 +208,16 @@ router.get('/feed', auth, async (req: AuthRequest, res) => {
         updated_at: post.updated_at || post.last_edited || post.created_at,
         updatedAt: post.updated_at || post.last_edited || post.created_at,
         purges: post.purge_count || 0,
-        likes: 0,
+        purged: purgedPostIds.has(post.id),
+        likes: likeCount,
+        liked: likedByMe,
         dislikes: 0,
         visibility: post.visibility || 'public',
         comments: commentCount,
         comment_count: commentCount,
+        reactions,
         images,
+        background_index: post.background_index || 0,
         user: {
           id: post.user_id,
           name,
@@ -654,6 +719,109 @@ router.delete('/:id', auth, async (req: AuthRequest, res) => {
   }
 });
 
+async function buildReactionsPayload(postId: string) {
+  const allReactions = await Reaction.findAll({
+    where: { post_id: postId },
+    attributes: ['type', 'user_id'],
+  });
+  const userIds = Array.from(new Set((allReactions || []).map((r: any) => r.user_id)));
+  const profiles = userIds.length
+    ? await Profile.findAll({
+        where: { id: userIds },
+        attributes: ['id', 'full_name', 'username', 'avatar_url'],
+      })
+    : [];
+  const profileMap = new Map(profiles?.map((p: any) => [p.id, p]) || []);
+  const reactionsByType: { [key: string]: { count: number; users: any[] } } = {};
+
+  (allReactions || []).forEach((reaction: any) => {
+    if (!reactionsByType[reaction.type]) {
+      reactionsByType[reaction.type] = { count: 0, users: [] };
+    }
+    reactionsByType[reaction.type].count++;
+    const profile = profileMap.get(reaction.user_id);
+    if (profile) {
+      reactionsByType[reaction.type].users.push({
+        id: (profile as any).id,
+        name: (profile as any).full_name || 'Unknown User',
+        username: (profile as any).username || 'unknown',
+        avatar: normalizeImageUrl((profile as any).avatar_url) || '',
+      });
+    }
+  });
+
+  return reactionsByType;
+}
+
+async function togglePostReaction(postId: string, userId: string, type: string) {
+  const existingReactions = await Reaction.findAll({
+    where: { post_id: postId, user_id: userId },
+  });
+  const sameType = existingReactions.find((r: any) => r.type === type);
+
+  if (sameType && existingReactions.length === 1) {
+    await Reaction.destroy({ where: { post_id: postId, user_id: userId } });
+    return { added: false, switched: false };
+  }
+
+  if (existingReactions.length > 0) {
+    await Reaction.destroy({ where: { post_id: postId, user_id: userId } });
+  }
+
+  try {
+    await Reaction.create({ post_id: postId, user_id: userId, type });
+  } catch {
+    await Reaction.destroy({ where: { post_id: postId, user_id: userId } });
+    await Reaction.create({ post_id: postId, user_id: userId, type });
+  }
+
+  return { added: true, switched: existingReactions.length > 0 };
+}
+
+// POST /api/posts/:id/like — quick like (heart)
+router.post('/:id/like', auth, validateNotGhosted, async (req: AuthRequest, res) => {
+  try {
+    const postId = req.params.id;
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
+
+    const result = await togglePostReaction(postId, userId, 'heart');
+    if (result.added && !result.switched) {
+      const canLike = await CreditService.checkAndIncrementLikeCount(userId);
+      if (canLike) {
+        await CreditService.awardCredits(userId, 1, 'like', 'Like post');
+        const postResults = await sequelize.query(
+          `SELECT user_id FROM posts WHERE id = ? LIMIT 1`,
+          { replacements: [postId], type: QueryTypes.SELECT }
+        );
+        const post = (postResults as any)[0];
+        if (post?.user_id && post.user_id !== userId) {
+          await CreditService.awardCredits(post.user_id, 2, 'like', 'Receive like');
+          await NotificationService.like(userId, post.user_id, postId);
+        }
+      }
+    }
+    await CreditService.updateLastActiveAt(userId);
+    res.json(await buildReactionsPayload(postId));
+  } catch (error) {
+    console.error('Error liking post:', error);
+    res.status(500).json({ error: 'Failed to like post' });
+  }
+});
+
+router.delete('/:id/like', auth, validateNotGhosted, async (req: AuthRequest, res) => {
+  try {
+    const postId = req.params.id;
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ error: 'User not authenticated' });
+    await Reaction.destroy({ where: { post_id: postId, user_id: userId } });
+    res.json(await buildReactionsPayload(postId));
+  } catch (error) {
+    console.error('Error removing like:', error);
+    res.status(500).json({ error: 'Failed to unlike post' });
+  }
+});
+
 // POST /api/posts/:postId/react - Add or toggle a reaction
 router.post('/:postId/react', auth, validateNotGhosted, async (req: AuthRequest, res) => {
   try {
@@ -669,107 +837,80 @@ router.post('/:postId/react', auth, validateNotGhosted, async (req: AuthRequest,
       return res.status(400).json({ error: 'Reaction type is required' });
     }
 
-    const allowedReactions = ['puurga', 'like', 'laugh', 'fire', 'heart', 'joy', 'party', 'wow', 'thumbsup'];
-    if (!allowedReactions.includes(type)) {
-      return res.status(400).json({ error: 'Invalid reaction type', allowed: allowedReactions });
+    // Flexible reaction keys: known aliases + any short slug (a-z0-9_, 2–32 chars)
+    const aliases: Record<string, string> = {
+      love: 'heart',
+      like: 'heart',
+      laugh: 'joy',
+      haha: 'joy',
+      lol: 'joy',
+      celebrate: 'party',
+      clap: 'party',
+      surprised: 'wow',
+      like_thumb: 'thumbsup',
+      thumbs: 'thumbsup',
+      '+1': 'thumbsup',
+    };
+    const raw = String(type || '').trim().toLowerCase();
+    const normalized = aliases[raw] || raw;
+    const allowedKnown = [
+      'puurga',
+      'like',
+      'laugh',
+      'fire',
+      'heart',
+      'joy',
+      'party',
+      'wow',
+      'thumbsup',
+      'sad',
+      'angry',
+      'clap',
+      'hundred',
+      'star',
+    ];
+    const flexibleOk = /^[a-z0-9_]{2,32}$/.test(normalized);
+    if (!allowedKnown.includes(normalized) && !flexibleOk) {
+      return res.status(400).json({
+        error: 'Invalid reaction type',
+        allowed: allowedKnown,
+      });
     }
 
-    // Check if user already has a reaction on this post
-    const existingReaction = await Reaction.findOne({
-      where: { post_id: postId, user_id: userId }
-    });
+    const result = await togglePostReaction(postId, userId, normalized);
 
-    if (existingReaction) {
-      // If same type, remove it (toggle off)
-      if (existingReaction.type === type) {
-        await Reaction.destroy({ where: { id: existingReaction.id } });
-      } else {
-        // Different type, update it
-        await Reaction.update({ type }, { where: { id: existingReaction.id } });
-      }
-    } else {
-      // No existing reaction, create new one
-      await Reaction.create({
-        post_id: postId,
-        user_id: userId,
-        type,
-      });
+    if (
+      result.added &&
+      !result.switched &&
+      (normalized === 'like' || normalized === 'heart' || normalized === 'thumbsup')
+    ) {
+      const canLike = await CreditService.checkAndIncrementLikeCount(userId);
+      if (canLike) {
+        await CreditService.awardCredits(userId, 1, 'like', 'Like post');
 
-      // Award credits for likes
-      if (type === 'like') {
-        const canLike = await CreditService.checkAndIncrementLikeCount(userId);
-        if (canLike) {
-          await CreditService.awardCredits(userId, 1, 'like', 'Like post');
-          
-          // Award +2 to post owner
-          const postResults3 = await sequelize.query(
-            `SELECT user_id FROM posts WHERE id = ? LIMIT 1`,
-            {
-              replacements: [postId],
-              type: QueryTypes.SELECT
-            }
-          );
-          const post = (postResults3 as any)[0];
-          if (!post) {
-            console.warn('Post not found for like credit');
-          } else if (post.user_id && post.user_id !== userId) {
-            await CreditService.awardCredits(post.user_id, 2, 'like', 'Receive like');
-
-            // Send like notification to post owner
-            await NotificationService.like(userId, post.user_id, postId);
-
-            // Emit progression event (XP for both users)
-            progressionEngine.safeEmit('PostLiked', {
-              userId,
-              postId,
-              authorId: post.user_id,
-            });
-
-            // Track daily mission progress
-            DailyMissionService.trackProgress(userId, 'like').catch(() => {});
+        const postResults3 = await sequelize.query(
+          `SELECT user_id FROM posts WHERE id = ? LIMIT 1`,
+          {
+            replacements: [postId],
+            type: QueryTypes.SELECT,
           }
+        );
+        const post = (postResults3 as any)[0];
+        if (post?.user_id && post.user_id !== userId) {
+          await CreditService.awardCredits(post.user_id, 2, 'like', 'Receive like');
+          await NotificationService.like(userId, post.user_id, postId);
+          progressionEngine.safeEmit('PostLiked', {
+            userId,
+            postId,
+            authorId: post.user_id,
+          });
+          DailyMissionService.trackProgress(userId, 'like').catch(() => {});
         }
       }
-
-      await CreditService.updateLastActiveAt(userId);
     }
 
-    // Fetch all reactions for this post grouped by type
-    const allReactions = await Reaction.findAll({
-      where: { post_id: postId },
-      attributes: ['type', 'user_id']
-    });
-
-    // Get user profiles for all reactors
-    const userIds = Array.from(new Set((allReactions || []).map((r: any) => r.user_id)));
-    const profiles = await Profile.findAll({
-      where: { id: userIds },
-      attributes: ['id', 'full_name', 'username', 'avatar_url']
-    });
-
-    const profileMap = new Map(profiles?.map((p: any) => [p.id, p]) || []);
-
-    // Group reactions by type
-    const reactionsByType: { [key: string]: { count: number; users: any[] } } = {};
-
-    (allReactions || []).forEach((reaction: any) => {
-      if (!reactionsByType[reaction.type]) {
-        reactionsByType[reaction.type] = { count: 0, users: [] };
-      }
-      reactionsByType[reaction.type].count++;
-
-      const profile = profileMap.get(reaction.user_id);
-      if (profile) {
-        reactionsByType[reaction.type].users.push({
-          id: (profile as any).id,
-          name: (profile as any).full_name || 'Unknown User',
-          username: (profile as any).username || 'unknown',
-          avatar: normalizeImageUrl((profile as any).avatar_url) || ''
-        });
-      }
-    });
-
-    res.json(reactionsByType);
+    await CreditService.updateLastActiveAt(userId);
+    res.json(await buildReactionsPayload(postId));
   } catch (error) {
     console.error('Error handling reaction:', error);
     res.status(500).json({ error: 'Failed to process reaction' });

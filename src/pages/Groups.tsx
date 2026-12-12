@@ -657,7 +657,7 @@ const AllianceCardMobile: React.FC<{
       case 'ACTIVE': return 'border-green-500/30 bg-green-500/5';
       case 'PENDING': return 'border-amber-500/30 bg-amber-500/5';
       case 'BROKEN': return 'border-red-500/30 bg-red-500/5';
-      case 'BETRAYED': return 'border-purple-500/30 bg-purple-500/5';
+      case 'BETRAYED': return 'border-blue-500/30 bg-blue-500/5';
       default: return 'border-gray-500/30 bg-gray-500/5';
     }
   };
@@ -716,7 +716,7 @@ const AllianceCardDesktop: React.FC<{
       case 'ACTIVE': return 'border-green-500/30 bg-green-500/5';
       case 'PENDING': return 'border-amber-500/30 bg-amber-500/5';
       case 'BROKEN': return 'border-red-500/30 bg-red-500/5';
-      case 'BETRAYED': return 'border-purple-500/30 bg-purple-500/5';
+      case 'BETRAYED': return 'border-blue-500/30 bg-blue-500/5';
       default: return 'border-gray-500/30 bg-gray-500/5';
     }
   };

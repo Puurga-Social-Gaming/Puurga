@@ -56,7 +56,7 @@ export default function XPBar({ showLabel = true, compact = false, className = '
         title={`${title} · Level ${level} · ${xp} XP`}
       >
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-full bg-purple-600 flex items-center justify-center text-[10px] font-bold text-white">
+          <div className="w-6 h-6 rounded-full bg-blue-600 flex items-center justify-center text-[10px] font-bold text-white">
             {level}
           </div>
           <div className="flex-1 h-1.5 bg-gray-800 rounded-full overflow-hidden">
@@ -64,7 +64,7 @@ export default function XPBar({ showLabel = true, compact = false, className = '
               initial={{ width: 0 }}
               animate={{ width: `${Math.min(progress, 100)}%` }}
               transition={{ duration: 1, ease: 'easeOut' }}
-              className="h-full bg-gradient-to-r from-purple-500 to-purple-400 rounded-full"
+              className="h-full bg-gradient-to-r from-blue-500 to-blue-400 rounded-full"
             />
           </div>
         </div>
@@ -75,15 +75,15 @@ export default function XPBar({ showLabel = true, compact = false, className = '
   return (
     <div
       onClick={() => navigate('/dashboard')}
-      className={`bg-gradient-to-r from-purple-900/40 to-gray-900/40 border border-purple-500/20 rounded-lg p-3 cursor-pointer hover:border-purple-500/40 transition-all ${className}`}
+      className={`bg-gradient-to-r from-blue-900/40 to-gray-900/40 border border-blue-500/20 rounded-lg p-3 cursor-pointer hover:border-blue-500/40 transition-all ${className}`}
     >
       <div className="flex items-center justify-between mb-1.5">
         <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-full bg-purple-600 flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-purple-600/30">
+          <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-sm font-bold text-white shadow-lg shadow-blue-600/30">
             {level}
           </div>
           <div>
-            <p className="text-xs font-medium text-purple-300">{title}</p>
+            <p className="text-xs font-medium text-blue-300">{title}</p>
             <p className="text-[10px] text-gray-500">{xp} XP</p>
           </div>
         </div>
@@ -98,7 +98,7 @@ export default function XPBar({ showLabel = true, compact = false, className = '
           initial={{ width: 0 }}
           animate={{ width: `${Math.min(progress, 100)}%` }}
           transition={{ duration: 1, ease: 'easeOut' }}
-          className="h-full bg-gradient-to-r from-purple-600 via-purple-500 to-purple-400 rounded-full"
+          className="h-full bg-gradient-to-r from-blue-600 via-blue-500 to-blue-400 rounded-full"
         />
       </div>
     </div>

@@ -7,6 +7,7 @@ import api from '../../lib/axios';
 import { DEFAULT_IMAGES } from '../../constants/defaultImages';
 import { cn } from '../../lib/utils';
 import ProfileLink from '../Profile/ProfileLink';
+import CertifiedName from '../Profile/CertifiedName';
 
 interface SearchPerson {
   id: string;
@@ -15,6 +16,10 @@ interface SearchPerson {
   avatar?: string;
   bio?: string;
   isFriend?: boolean;
+  certification_slug?: string | null;
+  certificationSlug?: string | null;
+  logo_certified?: boolean;
+  logoCertified?: boolean;
 }
 
 interface SearchPost {
@@ -27,6 +32,10 @@ interface SearchPost {
     name: string;
     username: string;
     avatar?: string;
+    certification_slug?: string | null;
+    certificationSlug?: string | null;
+    logo_certified?: boolean;
+    logoCertified?: boolean;
   };
 }
 
@@ -258,10 +267,13 @@ const HeaderSearch: React.FC = () => {
                         }}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="truncate text-sm font-semibold text-foreground">
-                            {highlightMatch(person.name, query)}
-                          </p>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <CertifiedName
+                            name={highlightMatch(person.name, query)}
+                            user={person}
+                            asLink={false}
+                            nameClassName="truncate text-sm font-semibold text-foreground"
+                          />
                           {person.isFriend && (
                             <span className="shrink-0 rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent">
                               {t('search.friend')}
@@ -315,12 +327,12 @@ const HeaderSearch: React.FC = () => {
                       />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-xs text-muted">
-                          <ProfileLink
+                          <CertifiedName
+                            name={post.author.name}
                             username={post.author.username}
-                            className="font-medium text-foreground/90 inline"
-                          >
-                            {post.author.name}
-                          </ProfileLink>
+                            user={post.author}
+                            nameClassName="font-medium text-foreground/90 text-xs"
+                          />
                           {post.author.username ? (
                             <>
                               {' · '}

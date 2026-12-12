@@ -1,5 +1,5 @@
 ﻿import express from 'express';
-import { supabaseAdmin, requireSupabase, requireSupabaseAdmin } from '../config/supabase';
+import { requireSupabaseAdmin, isSupabaseAvailable } from '../config/supabase';
 import { supabaseAuth, AuthRequest } from '../middleware/supabaseAuth';
 import {
   CERTIFICATION_TYPES,
@@ -15,17 +15,23 @@ import {
 import { CreditService } from '../services/creditService';
 import { NotificationService } from '../services/notificationService';
 import { loadCertificationPricing } from '../services/certificationPricing';
+import {
+  findActiveCertificationRequest,
+  getCertificationRequestById,
+  insertCertificationRequest,
+  isActiveCertStatus,
+  listCertificationRequestsForAdmin,
+  listUserCertificationRequests,
+  updateCertificationRequest,
+} from '../services/certificationRequests';
 import { Profile, Post } from '../models';
-import { isSupabaseAvailable } from '../config/supabase';
 
 const router = express.Router();
 
 router.use(supabaseAuth);
 
-const ACTIVE_STATUSES = ['pending', 'paid_pending', 'payment_pending'] as const;
-
 function isActiveStatus(status: string): boolean {
-  return (ACTIVE_STATUSES as readonly string[]).includes(status);
+  return isActiveCertStatus(status);
 }
 
 function isEligible(
@@ -59,30 +65,38 @@ async function getUserStats(userId: string) {
 async function applyCertification(
   userId: string,
   slug: string,
-  adminId?: string | null
+  _adminId?: string | null
 ) {
-  const supabaseClient = requireSupabase();
-  const supabaseAdminClient = requireSupabaseAdmin();
   const cert = getCertification(slug);
   if (!cert) throw new Error('Invalid certification');
 
-  const update: Record<string, unknown> = {
-    certified_at: new Date().toISOString(),
-    certified_by: adminId || null,
-  };
-
+  // Local Postgres path (primary) — columns certified_at/by are optional
+  const update: Record<string, unknown> = {};
   if (cert.kind === 'logo' || slug === 'official') {
     update.logo_certified = true;
   } else {
     update.certification_slug = slug;
   }
 
-  const { error } = await supabaseAdminClient.from('profiles').update(update).eq('id', userId);
-  if (error) {
-    if (/certification_slug|logo_certified|certified_at|42703/i.test(error.message || '')) {
+  try {
+    const [count] = await Profile.update(update as any, { where: { id: userId } });
+    if (count === 0) throw new Error('Profile not found');
+    return;
+  } catch (error: any) {
+    if (/certification_slug|logo_certified|42703/i.test(error?.message || '')) {
       const err: any = new Error('CERT_MIGRATION_REQUIRED');
       err.code = 'CERT_MIGRATION_REQUIRED';
       throw err;
+    }
+    // Fallback to Supabase when available
+    if (isSupabaseAvailable) {
+      const supabaseAdminClient = requireSupabaseAdmin();
+      const { error: sbError } = await supabaseAdminClient
+        .from('profiles')
+        .update(update)
+        .eq('id', userId);
+      if (sbError) throw sbError;
+      return;
     }
     throw error;
   }
@@ -92,8 +106,6 @@ async function applyCertification(
  * GET /api/certifications/status
  */
 router.get('/status', async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
     const stats = await getUserStats(userId);
@@ -101,22 +113,18 @@ router.get('/status', async (req: AuthRequest, res) => {
 
     const { profile, points, postsCount } = stats;
 
-    const { data: reqRows, error: reqErr } = await supabaseAdminClient
-      .from('certification_requests')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(30);
-
-    if (reqErr && /certification_requests|42P01|42703/i.test(reqErr.message || '')) {
-      return res.status(503).json({
-        error:
-          'Certification requests table missing. Run migration 20260725_certification_requests.sql',
-        code: 'CERT_REQUESTS_MIGRATION_REQUIRED',
-      });
+    let requests: any[] = [];
+    try {
+      requests = await listUserCertificationRequests(userId, 30);
+    } catch (reqErr: any) {
+      if (reqErr?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
+        return res.status(503).json({
+          error: reqErr.message,
+          code: 'CERT_REQUESTS_MIGRATION_REQUIRED',
+        });
+      }
+      throw reqErr;
     }
-    if (reqErr) throw reqErr;
-    const requests = reqRows || [];
 
     const activeBySlug = new Map(
       requests
@@ -195,8 +203,6 @@ router.get('/status', async (req: AuthRequest, res) => {
  * body: { slug, mode: 'review' | 'pay', message? }
  */
 router.post('/request', async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
     const slug = String(req.body?.slug || '').trim();
@@ -234,13 +240,15 @@ router.post('/request', async (req: AuthRequest, res) => {
       }
     }
 
-    const { data: existing } = await supabaseAdminClient
-      .from('certification_requests')
-      .select('id, status')
-      .eq('user_id', userId)
-      .eq('certification_slug', slug)
-      .in('status', [...ACTIVE_STATUSES])
-      .maybeSingle();
+    let existing: { id: string; status: string } | null = null;
+    try {
+      existing = await findActiveCertificationRequest(userId, slug);
+    } catch (e: any) {
+      if (e?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
+        return res.status(503).json({ error: e.message, code: e.code });
+      }
+      throw e;
+    }
 
     if (existing) {
       return res.status(409).json({
@@ -317,9 +325,9 @@ router.post('/request', async (req: AuthRequest, res) => {
       }
     }
 
-    const { data: created, error: insertErr } = await supabaseAdminClient
-      .from('certification_requests')
-      .insert({
+    let created: any;
+    try {
+      created = await insertCertificationRequest({
         user_id: userId,
         certification_slug: slug,
         status,
@@ -328,13 +336,9 @@ router.post('/request', async (req: AuthRequest, res) => {
         payment_method: mode === 'pay' ? 'points' : 'review',
         message,
         reviewed_at: status === 'approved' ? new Date().toISOString() : null,
-        updated_at: new Date().toISOString(),
-      })
-      .select('*')
-      .single();
-
-    if (insertErr) {
-      if (/certification_requests|42P01/i.test(insertErr.message || '')) {
+      });
+    } catch (insertErr: any) {
+      if (insertErr?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
         if (paid && amountPaid > 0) {
           await CreditService.awardCredits(
             userId,
@@ -344,8 +348,7 @@ router.post('/request', async (req: AuthRequest, res) => {
           );
         }
         return res.status(503).json({
-          error:
-            'Certification requests table missing. Run migration 20260725_certification_requests.sql',
+          error: insertErr.message,
           code: 'CERT_REQUESTS_MIGRATION_REQUIRED',
         });
       }
@@ -404,8 +407,6 @@ router.post('/request', async (req: AuthRequest, res) => {
  * Full card PAN / CVV are never stored.
  */
 router.post('/purchase-money', async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
     const slug = String(req.body?.slug || '').trim();
@@ -447,13 +448,15 @@ router.post('/purchase-money', async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'You already have this certification' });
     }
 
-    const { data: existing } = await supabaseAdminClient
-      .from('certification_requests')
-      .select('id, status')
-      .eq('user_id', userId)
-      .eq('certification_slug', slug)
-      .in('status', [...ACTIVE_STATUSES])
-      .maybeSingle();
+    let existing: { id: string; status: string } | null = null;
+    try {
+      existing = await findActiveCertificationRequest(userId, slug);
+    } catch (e: any) {
+      if (e?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
+        return res.status(503).json({ error: e.message, code: e.code });
+      }
+      throw e;
+    }
 
     if (existing) {
       return res.status(409).json({
@@ -503,9 +506,9 @@ router.post('/purchase-money', async (req: AuthRequest, res) => {
 
     const payment_reference = `CERT-${slug.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
 
-    const { data: created, error: insertErr } = await supabaseAdminClient
-      .from('certification_requests')
-      .insert({
+    let created: any;
+    try {
+      created = await insertCertificationRequest({
         user_id: userId,
         certification_slug: slug,
         status: 'payment_pending',
@@ -523,16 +526,11 @@ router.post('/purchase-money', async (req: AuthRequest, res) => {
         payment_reference,
         payment_status: 'submitted',
         message,
-        updated_at: new Date().toISOString(),
-      })
-      .select('*')
-      .single();
-
-    if (insertErr) {
-      if (/certification_requests|payment_method|amount_cdf|42P01|42703/i.test(insertErr.message || '')) {
+      });
+    } catch (insertErr: any) {
+      if (insertErr?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
         return res.status(503).json({
-          error:
-            'Payment columns missing. Run migration 20260725_certification_pricing_payments.sql',
+          error: insertErr.message,
           code: 'CERT_PRICING_MIGRATION_REQUIRED',
         });
       }
@@ -567,20 +565,12 @@ router.post('/purchase-money', async (req: AuthRequest, res) => {
  * POST /api/certifications/cancel/:id
  */
 router.post('/cancel/:id', async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const userId = req.user.id;
     const { id } = req.params;
 
-    const { data: row, error } = await supabaseAdminClient
-      .from('certification_requests')
-      .select('*')
-      .eq('id', id)
-      .eq('user_id', userId)
-      .single();
-
-    if (error || !row) return res.status(404).json({ error: 'Request not found' });
+    const row = await getCertificationRequestById(id, userId);
+    if (!row) return res.status(404).json({ error: 'Request not found' });
     if (!isActiveStatus(row.status)) {
       return res.status(400).json({ error: 'Only open requests can be cancelled' });
     }
@@ -590,19 +580,12 @@ router.post('/cancel/:id', async (req: AuthRequest, res) => {
       });
     }
 
-    const { data: updated, error: updErr } = await supabaseAdminClient
-      .from('certification_requests')
-      .update({
-        status: 'cancelled',
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', id)
-      .select('*')
-      .single();
-
-    if (updErr) throw updErr;
+    const updated = await updateCertificationRequest(id, { status: 'cancelled' });
     res.json({ request: updated });
   } catch (error: any) {
+    if (error?.code === 'CERT_REQUESTS_MIGRATION_REQUIRED') {
+      return res.status(503).json({ error: error.message, code: error.code });
+    }
     console.error('certifications/cancel', error);
     res.status(500).json({ error: error.message || 'Failed to cancel request' });
   }
@@ -611,24 +594,7 @@ router.post('/cancel/:id', async (req: AuthRequest, res) => {
 export default router;
 
 export async function listCertificationRequests(status?: string) {
-  const supabaseAdminClient = requireSupabaseAdmin();
-  let query = supabaseAdminClient
-    .from('certification_requests')
-    .select(
-      '*, profiles:user_id(id, username, full_name, avatar_url, purga_points, posts_count, certification_slug, logo_certified)'
-    )
-    .order('created_at', { ascending: false })
-    .limit(100);
-
-  if (status && status !== 'all') {
-    query = query.eq('status', status);
-  } else {
-    query = query.in('status', ['pending', 'paid_pending', 'payment_pending']);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return data || [];
+  return listCertificationRequestsForAdmin(status);
 }
 
 export async function reviewCertificationRequest(opts: {
@@ -638,15 +604,9 @@ export async function reviewCertificationRequest(opts: {
   adminNote?: string;
 }) {
   const { requestId, adminId, action, adminNote } = opts;
-  const supabaseAdminClient = requireSupabaseAdmin();
 
-  const { data: row, error } = await supabaseAdminClient
-    .from('certification_requests')
-    .select('*')
-    .eq('id', requestId)
-    .single();
-
-  if (error || !row) {
+  const row = await getCertificationRequestById(requestId);
+  if (!row) {
     const err: any = new Error('Request not found');
     err.status = 404;
     throw err;
@@ -668,20 +628,12 @@ export async function reviewCertificationRequest(opts: {
   if (action === 'approve') {
     await applyCertification(row.user_id, row.certification_slug, adminId);
 
-    const { data: updated, error: updErr } = await supabaseAdminClient
-      .from('certification_requests')
-      .update({
-        status: 'approved',
-        admin_note: adminNote || null,
-        reviewed_by: adminId,
-        reviewed_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', requestId)
-      .select('*')
-      .single();
-
-    if (updErr) throw updErr;
+    const updated = await updateCertificationRequest(requestId, {
+      status: 'approved',
+      admin_note: adminNote || null,
+      reviewed_by: adminId,
+      reviewed_at: new Date().toISOString(),
+    });
 
     await NotificationService.create({
       type: 'verification',
@@ -708,20 +660,12 @@ export async function reviewCertificationRequest(opts: {
     );
   }
 
-  const { data: updated, error: updErr } = await supabaseAdminClient
-    .from('certification_requests')
-    .update({
-      status: 'rejected',
-      admin_note: adminNote || null,
-      reviewed_by: adminId,
-      reviewed_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', requestId)
-    .select('*')
-    .single();
-
-  if (updErr) throw updErr;
+  const updated = await updateCertificationRequest(requestId, {
+    status: 'rejected',
+    admin_note: adminNote || null,
+    reviewed_by: adminId,
+    reviewed_at: new Date().toISOString(),
+  });
 
   await NotificationService.create({
     type: 'verification',

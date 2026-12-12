@@ -39,11 +39,11 @@ const FloatingCreateButton: React.FC<FloatingCreateButtonProps> = ({ onPostCreat
         whileTap={{ scale: 0.88 }}
         transition={{ type: 'spring', stiffness: 400, damping: 15 }}
         onClick={() => setIsOpen(true)}
-        className="fixed bottom-28 right-4 lg:bottom-10 z-[100] w-14 h-14 flex items-center justify-center rounded-full bg-accent/80 backdrop-blur-sm text-black shadow-lg shadow-black/10 border border-accent/40 hover:bg-accent/95 active:bg-accent/70 transition-colors duration-150 dark:bg-white/15 dark:text-white dark:border-white/25 dark:ring-1 dark:ring-white/15 dark:shadow-white/5 dark:hover:bg-white/25 fixed-in-shell-content-br"
+        className="fixed bottom-28 right-4 lg:bottom-10 z-[100] w-14 h-14 flex items-center justify-center rounded-full bg-foreground text-background shadow-lg shadow-black/10 border border-foreground/20 hover:opacity-90 active:opacity-80 transition-colors duration-150 fixed-in-shell-content-br"
         aria-label="Create post"
         style={{ touchAction: 'none' }}
       >
-        <Pencil size={24} />
+        <Pencil size={28} />
       </motion.button>
 
       {/* Modal Overlay */}

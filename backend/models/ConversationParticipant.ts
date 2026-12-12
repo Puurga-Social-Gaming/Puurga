@@ -5,6 +5,8 @@ interface ConversationParticipantAttributes {
   id?: string;
   conversationId: string;
   userId: string;
+  /** Per-user read cursor — badge stays until THIS user reads */
+  lastReadAt?: Date | null;
   createdAt?: Date;
   user?: {
     id: string;
@@ -23,6 +25,7 @@ class ConversationParticipant extends Model<ConversationParticipantAttributes> i
   public id!: string;
   public conversationId!: string;
   public userId!: string;
+  public lastReadAt?: Date | null;
   public readonly createdAt!: Date;
   public user?: {
     id: string;
@@ -63,6 +66,11 @@ ConversationParticipant.init(
         model: 'users',
         key: 'id',
       },
+    },
+    lastReadAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+      field: 'last_read_at',
     },
     createdAt: {
       type: DataTypes.DATE,

@@ -200,7 +200,7 @@ export default function Home() {
       name: 'Purga Rift',
       description: 'Decode dimension patterns and survive the rift storms.',
       image: '/images/games/purga-rift-cover.svg',
-      color: 'purple',
+      color: 'blue',
       players: '480',
       rating: 4.9,
       available: true,
@@ -279,7 +279,37 @@ export default function Home() {
       setHasMore(mappedPosts.length >= limit);
 
       setPosts((prev) => {
-        if (pageNum === 1) return mappedPosts;
+        // Preserve in-flight reaction / comment counts if a refresh returns empties
+        const mergeStable = (incoming: Post[], existing: Post[]) => {
+          const prevById = new Map(existing.map((p) => [p.id, p]));
+          return incoming.map((p) => {
+            const old = prevById.get(p.id);
+            if (!old) return p;
+            const incomingReactions = p.reactions || {};
+            const oldReactions = old.reactions || {};
+            const reactions =
+              Object.keys(incomingReactions).length > 0
+                ? incomingReactions
+                : Object.keys(oldReactions).length > 0
+                  ? oldReactions
+                  : incomingReactions;
+            return {
+              ...old,
+              ...p,
+              reactions,
+              comments:
+                typeof p.comments === 'number' && p.comments > 0
+                  ? p.comments
+                  : old.comments || p.comments || 0,
+              likes:
+                typeof p.likes === 'number' && p.likes > 0
+                  ? p.likes
+                  : old.likes || p.likes || 0,
+            };
+          });
+        };
+
+        if (pageNum === 1) return mergeStable(mappedPosts, prev);
         const existingIds = new Set(prev.map((p) => p.id));
         const uniqueNewPosts = mappedPosts.filter((p) => !existingIds.has(p.id));
         return [...prev, ...uniqueNewPosts];
@@ -464,7 +494,7 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={handleRetryLoadMore}
-                      className="px-4 py-2 rounded-full bg-accent text-black text-sm font-medium hover:bg-accent/90"
+                      className="px-4 py-2 rounded-full bg-foreground text-background text-sm font-medium hover:opacity-90"
                     >
                       Retry loading posts
                     </button>
@@ -643,7 +673,7 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={handleRetryLoadMore}
-                    className="px-4 py-2 rounded-full bg-accent text-black text-sm font-medium hover:bg-accent/90"
+                    className="px-4 py-2 rounded-full bg-foreground text-background text-sm font-medium hover:opacity-90"
                   >
                     Retry loading posts
                   </button>

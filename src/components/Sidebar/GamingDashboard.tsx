@@ -115,12 +115,12 @@ const GamingDashboard: React.FC = () => {
     <div className="mb-2 min-w-0 overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 mb-2 min-w-0">
-        <span className="text-[11px] font-semibold text-foreground flex items-center gap-1.5 min-w-0 truncate">
-          <Gamepad2 size={13} className="text-muted shrink-0" />
+        <span className="text-base font-bold text-foreground flex items-center gap-1.5 min-w-0 truncate">
+          <Gamepad2 size={15} className="text-muted shrink-0" />
           <span className="truncate">{t('rightSidebar.gamingGames', 'Games')}</span>
         </span>
         {totalPlaying > 0 && (
-          <span className="flex items-center gap-1 text-[10px] text-green-500 font-medium shrink-0">
+          <span className="flex items-center gap-1 text-xs text-green-500 font-medium shrink-0">
             <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
             {totalPlaying} live
           </span>
@@ -155,31 +155,31 @@ const GamingDashboard: React.FC = () => {
                 onClick={() => navigate(game.target)}
               >
                 <div className="relative overflow-hidden rounded-xl border border-border/40 bg-card hover:bg-card-hover transition-colors duration-150 cursor-pointer group/card">
-                  <div className="p-2.5">
+                  <div className="p-3">
                     {/* Top row: icon + title + score */}
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-xl bg-accent/10 flex items-center justify-center text-base shrink-0">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-accent/10 flex items-center justify-center text-lg shrink-0">
                         {game.icon}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-[12px] font-semibold text-foreground group-hover/card:text-accent transition-colors truncate">
+                          <span className="text-sm font-semibold text-foreground group-hover/card:text-accent transition-colors truncate">
                             {game.title}
                           </span>
                           {s && (
-                            <span className="flex items-center gap-0.5 text-[10px] text-muted shrink-0">
-                              <Trophy size={9} />
+                            <span className="flex items-center gap-0.5 text-xs text-muted shrink-0">
+                              <Trophy size={11} />
                               {s.highScore.toLocaleString()}
                             </span>
                           )}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5">
-                          <span className={`text-[10px] font-medium ${DIFFICULTY_COLOR[game.difficulty] || 'text-muted'}`}>
+                          <span className={`text-xs font-medium ${DIFFICULTY_COLOR[game.difficulty] || 'text-muted'}`}>
                             {game.difficulty}
                           </span>
                           {ap > 0 && (
-                            <span className="flex items-center gap-0.5 text-[10px] text-green-500">
-                              <span className="w-1 h-1 bg-green-500 rounded-full" />
+                            <span className="flex items-center gap-0.5 text-xs text-green-500">
+                              <span className="w-1.5 h-1.5 bg-green-500 rounded-full" />
                               {ap} live
                             </span>
                           )}
@@ -188,18 +188,18 @@ const GamingDashboard: React.FC = () => {
                     </div>
 
                     {/* Description */}
-                    <p className="text-[10.5px] text-muted leading-relaxed mt-2 line-clamp-1">
+                    <p className="text-xs text-muted leading-relaxed mt-2.5 line-clamp-2">
                       {game.description}
                     </p>
 
                     {/* Bottom row: reward + play */}
-                    <div className="flex items-center justify-between mt-2">
-                      <span className="flex items-center gap-1 text-[10px] text-muted">
-                        <Zap size={10} className="text-accent" />
+                    <div className="flex items-center justify-between mt-2.5">
+                      <span className="flex items-center gap-1 text-xs text-muted">
+                        <Zap size={12} className="text-accent" />
                         +{game.rewardCoins} credits
                       </span>
-                      <button className="flex items-center gap-1 px-2.5 py-1 bg-accent/10 hover:bg-accent/20 rounded-xl text-[11px] font-medium text-foreground transition-colors">
-                        <Play size={10} />
+                      <button className="flex items-center gap-1 px-2.5 py-1.5 bg-accent/10 hover:bg-accent/20 rounded-xl text-xs font-semibold text-foreground transition-colors">
+                        <Play size={11} />
                         Play
                       </button>
                     </div>
@@ -239,16 +239,16 @@ const GamingDashboard: React.FC = () => {
 
       {/* Credits + view all */}
       {user && (
-        <div className="mt-2 flex items-center justify-between text-[10.5px] px-0.5">
+        <div className="mt-2.5 flex items-center justify-between text-xs px-0.5">
           <span className="text-muted">
             Credits:{' '}
-            <span className="text-foreground font-medium">
+            <span className="text-foreground font-semibold">
               {formatCredits((user as any).credits ?? 0)}
             </span>
           </span>
           <button
             onClick={() => navigate('/puurga-games')}
-            className="text-muted hover:text-accent transition-colors flex items-center gap-0.5"
+            className="text-muted hover:text-accent transition-colors flex items-center gap-0.5 font-medium"
           >
             View all <span className="text-sm">→</span>
           </button>

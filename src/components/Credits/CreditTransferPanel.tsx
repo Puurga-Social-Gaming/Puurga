@@ -120,7 +120,7 @@ const CreditTransferPanel: React.FC = () => {
           type="button"
           disabled={!toUserId || sending}
           onClick={sendTransfer}
-          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-accent text-black text-sm font-semibold disabled:opacity-50"
+          className="w-full sm:w-auto px-4 py-2 rounded-lg bg-foreground text-background text-sm font-semibold disabled:opacity-50"
         >
           {sending ? 'Sending…' : 'Send'}
         </button>

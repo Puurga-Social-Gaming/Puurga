@@ -7,6 +7,7 @@ import fs from 'fs';
 import { getBidirectionalBlockedIds, getMutedIds } from '../utils/friendRelations';
 import { getUploadPath } from '../config/storage';
 import { Status, Profile, User, Friendship, sequelize, Op } from '../models';
+import { QueryTypes } from 'sequelize';
 
 const router = express.Router();
 
@@ -197,42 +198,68 @@ router.get('/', auth, async (req: AuthRequest, res) => {
     const profileMap = new Map(profiles.map((p: any) => [p.id, p]));
     const usersMap = new Map(users.map((u: any) => [u.id, u]));
 
-    const mapped = statuses.map((s: any) => {
-      const prof = profileMap.get(s.user_id);
-      const urow = usersMap.get(s.user_id);
-      const rawAvatar = (prof as any)?.avatar_url ?? (urow as any)?.avatar ?? '';
-      const avatar = normalizeImageUrl(rawAvatar);
-
-      const isOwn = s.user_id === userId;
-      const isFriend = friendIds.includes(s.user_id);
-
-      let expiresAt: string;
-      if (s.expires_at) {
-        expiresAt = s.expires_at.toISOString();
-      } else {
-        const expiry = new Date(s.created_at);
-        expiry.setHours(expiry.getHours() + 24);
-        expiresAt = expiry.toISOString();
-      }
-
-      return {
-        id: s.id,
-        content: s.content || undefined,
-        mediaUrl: s.media_url ? normalizeImageUrl(s.media_url) : undefined,
-        type: s.media_url ? 'media' as const : 'text' as const,
-        gradientIndex: s.gradient_index || 0,
-        createdAt: s.created_at,
-        expiresAt,
-        viewCount: s.view_count || 0,
-        isOwn,
-        User: {
-          id: s.user_id,
-          name: (prof as any)?.full_name ?? '',
-          username: (prof as any)?.username ?? '',
-          avatar,
-          isFriend: isOwn ? undefined : isFriend
+    const statusIds = statuses.map((s: any) => s.id).filter(Boolean);
+    const viewedIds = new Set<string>();
+    if (statusIds.length > 0) {
+      try {
+        const views = await sequelize.query(
+          `SELECT status_id FROM story_views WHERE viewer_id = :viewerId AND status_id IN (:statusIds)`,
+          { replacements: { viewerId: userId, statusIds }, type: QueryTypes.SELECT }
+        );
+        for (const v of (views as any[]) || []) {
+          if (v.status_id) viewedIds.add(String(v.status_id));
         }
-      };
+      } catch {
+        // story_views may be unavailable — treat all as unviewed
+      }
+    }
+
+    const now = Date.now();
+    const mapped = statuses
+      .map((s: any) => {
+        const prof = profileMap.get(s.user_id);
+        const urow = usersMap.get(s.user_id);
+        const rawAvatar = (prof as any)?.avatar_url ?? (urow as any)?.avatar ?? '';
+        const avatar = normalizeImageUrl(rawAvatar);
+
+        const isOwn = s.user_id === userId;
+        const isFriend = friendIds.includes(s.user_id);
+
+        let expiresAt: string;
+        if (s.expires_at) {
+          expiresAt = typeof s.expires_at === 'string' ? s.expires_at : s.expires_at.toISOString();
+        } else {
+          const expiry = new Date(s.created_at);
+          expiry.setHours(expiry.getHours() + 24);
+          expiresAt = expiry.toISOString();
+        }
+
+        return {
+          id: s.id,
+          content: s.content || undefined,
+          mediaUrl: s.media_url ? normalizeImageUrl(s.media_url) : undefined,
+          type: s.media_url ? 'media' as const : 'text' as const,
+          gradientIndex: s.gradient_index || 0,
+          createdAt: s.created_at,
+          expiresAt,
+          viewCount: s.view_count || 0,
+          isOwn,
+          isViewed: isOwn ? false : viewedIds.has(String(s.id)),
+          User: {
+            id: s.user_id,
+            name: (prof as any)?.full_name ?? '',
+            username: (prof as any)?.username ?? '',
+            avatar,
+            isFriend: isOwn ? undefined : isFriend
+          }
+        };
+      })
+      .filter((s) => new Date(s.expiresAt).getTime() > now);
+
+    mapped.sort((a, b) => {
+      if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
+      if (a.isViewed !== b.isViewed) return a.isViewed ? 1 : -1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
     res.json(mapped);
@@ -320,7 +347,28 @@ router.get('/:id/viewers', auth, async (req: AuthRequest, res) => {
       return res.status(403).json({ error: 'Not authorized to view viewers' });
     }
 
-    res.json([]);
+    const viewers = await sequelize.query(
+      `SELECT sv.viewer_id AS id, sv.created_at AS viewed_at,
+              COALESCE(p.full_name, u.name, '') AS name,
+              COALESCE(p.username, u.username, '') AS username,
+              COALESCE(p.avatar_url, u.avatar, '') AS avatar_url
+       FROM story_views sv
+       LEFT JOIN profiles p ON p.id = sv.viewer_id
+       LEFT JOIN users u ON u.id = sv.viewer_id
+       WHERE sv.status_id = :storyId
+       ORDER BY sv.created_at DESC`,
+      { replacements: { storyId }, type: QueryTypes.SELECT }
+    );
+
+    res.json(
+      ((viewers as any[]) || []).map((v) => ({
+        id: v.id,
+        name: v.name,
+        username: v.username,
+        avatar: normalizeImageUrl(v.avatar_url || ''),
+        viewedAt: v.viewed_at,
+      }))
+    );
   } catch (error) {
     console.error('Error fetching story viewers:', error);
     res.status(200).json([]);
@@ -342,8 +390,24 @@ router.post('/:id/view', auth, async (req: AuthRequest, res) => {
       return res.json({ message: 'Own story' });
     }
 
-    const newCount = (story.view_count || 0) + 1;
-    await story.update({ view_count: newCount });
+    let inserted = false;
+    try {
+      const [rows] = await sequelize.query(
+        `INSERT INTO story_views (status_id, viewer_id)
+         VALUES (:storyId, :viewerId)
+         ON CONFLICT (status_id, viewer_id) DO NOTHING
+         RETURNING id`,
+        { replacements: { storyId, viewerId } }
+      );
+      inserted = Array.isArray(rows) && rows.length > 0;
+    } catch (viewErr) {
+      console.warn('story_views upsert skipped:', viewErr);
+    }
+
+    if (inserted) {
+      const newCount = (story.view_count || 0) + 1;
+      await story.update({ view_count: newCount });
+    }
 
     res.json({ success: true, message: 'View recorded' });
   } catch (error) {

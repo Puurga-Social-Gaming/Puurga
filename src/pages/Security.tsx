@@ -14,16 +14,16 @@ const Security: React.FC = () => {
         <div className="grid md:grid-cols-2 gap-8 mb-12">
           <div className="bg-[var(--card)] border border-[var(--border)] rounded-xl p-6">
             <Lock className="w-8 h-8 text-green-500 mb-4" />
-            <h2 className="text-2xl font-semibold mb-3">Console Protection</h2>
+            <h2 className="text-2xl font-semibold mb-3">Account Safety</h2>
             <p className="text-gray-400 mb-4">
-              We block console access in production to prevent malicious code execution. 
-              If someone tells you to paste code in the console, it's a scam.
+              If someone tells you to paste code in the browser console, it is a scam.
+              Puurga never asks you to run console scripts.
             </p>
             <ul className="text-sm text-gray-500 space-y-2">
-              <li>• Blocks console.log/warn/info in production</li>
-              <li>• Prevents common DevTools shortcuts</li>
-              <li>• Detects when DevTools are opened</li>
-              <li>• Shows security warnings instead</li>
+              <li>• Never share passwords or tokens</li>
+              <li>• Never paste unknown code into DevTools</li>
+              <li>• Report suspicious messages to support</li>
+              <li>• Keep your browser and OS updated</li>
             </ul>
           </div>
 
@@ -69,10 +69,10 @@ const Security: React.FC = () => {
               If you're a legitimate developer working on Puurga:
             </p>
             <ul className="list-disc list-inside ml-4 space-y-1">
-              <li>Set <code className="bg-black/30 px-2 py-1 rounded">NODE_ENV=development</code> to disable console restrictions</li>
               <li>Use browser DevTools Elements panel for inspection</li>
               <li>Check Network tab for API debugging</li>
               <li>Use React DevTools for component state</li>
+              <li>Run the app locally with <code className="bg-black/30 px-2 py-1 rounded">npm run dev</code></li>
             </ul>
           </div>
         </div>

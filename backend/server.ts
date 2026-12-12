@@ -76,12 +76,27 @@ app.use(helmet({
       scriptSrc: ["'self'", "'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'"],
       imgSrc: ["'self'", 'data:', 'blob:', 'https://*.supabase.co', '*'],
-      connectSrc: ["'self'", 'https://*.supabase.co', 'wss://*.supabase.co', 'ws:', 'wss:'],
+      mediaSrc: ["'self'", 'blob:', 'data:'],
+      connectSrc: [
+        "'self'",
+        'https://*.supabase.co',
+        'wss://*.supabase.co',
+        'ws:',
+        'wss:',
+        'http://localhost:3005',
+        'http://127.0.0.1:3005',
+        'https://api.mymemory.translated.net',
+        'https://libretranslate.com',
+      ],
       fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      frameAncestors: ["'none'"],
+      objectSrc: ["'none'"],
       reportUri: '/api/security/csp-report'
     }
   },
-  crossOriginEmbedderPolicy: false
+  crossOriginEmbedderPolicy: false,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+  hsts: process.env.NODE_ENV === 'production' ? undefined : false,
 }));
 
 // Enable gzip/brotli compression for all responses
@@ -164,16 +179,26 @@ app.use(express.static(path.join(__dirname, '../public'), {
 console.log('Serving uploads from:', staticPaths);
 console.log('Serving public files from:', path.join(__dirname, '../public'));
 
-// Request logging middleware
-app.use((req: Request, res: Response, next: NextFunction) => {
-  console.log(`${req.method} ${req.path}`, {
-    body: req.method === 'POST' ? { ...req.body, password: undefined } : undefined,
-    query: req.query,
-    headers: {
-      'content-type': req.headers['content-type'],
-      'authorization': req.headers['authorization'] ? '***present***' : '***not-present***'
-    }
-  });
+// Request logging — never dump passwords, tokens, or full bodies in production
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  if (process.env.NODE_ENV === 'production') {
+    console.log(`${req.method} ${req.path}`);
+  } else {
+    const safeBody =
+      req.method === 'POST' || req.method === 'PUT'
+        ? Object.fromEntries(
+            Object.entries(req.body || {}).map(([k, v]) =>
+              /pass|token|secret|authorization|cookie/i.test(k)
+                ? [k, '[redacted]']
+                : [k, typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v]
+            )
+          )
+        : undefined;
+    console.log(`${req.method} ${req.path}`, {
+      body: safeBody,
+      auth: req.headers.authorization ? 'present' : 'none',
+    });
+  }
   next();
 });
 
@@ -352,6 +377,10 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 
 const startServer = async () => {
   try {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16) {
+      console.error('❌ JWT_SECRET missing or too short — refusing to start insecurely');
+      process.exit(1);
+    }
     server.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
       console.log('DEBUG: Upload path is:', getUploadPath());

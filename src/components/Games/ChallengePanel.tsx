@@ -234,7 +234,7 @@ const ChallengePanel: React.FC<{
             onClick={() => setTab(t.id)}
             className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-medium border cursor-pointer transition-colors ${
               tab === t.id
-                ? 'bg-accent text-black border-accent'
+                ? 'bg-foreground text-background border-accent'
                 : 'bg-background text-muted border-border hover:text-foreground hover:bg-card-hover'
             }`}
           >
@@ -297,7 +297,7 @@ const ChallengePanel: React.FC<{
                   }}
                   className={`px-2.5 py-1 rounded-lg text-xs border cursor-pointer transition-colors ${
                     !customStake && stake === lvl.value
-                      ? 'bg-accent text-black border-accent'
+                      ? 'bg-foreground text-background border-accent'
                       : 'border-border text-muted hover:text-foreground hover:bg-card-hover'
                   }`}
                 >
@@ -317,7 +317,7 @@ const ChallengePanel: React.FC<{
                   }}
                   className={`px-2.5 py-1 rounded-lg text-xs border cursor-pointer transition-colors ${
                     !customStake && stake === s
-                      ? 'bg-accent text-black border-accent'
+                      ? 'bg-foreground text-background border-accent'
                       : 'border-border text-muted hover:text-foreground hover:bg-card-hover'
                   }`}
                 >
@@ -339,7 +339,7 @@ const ChallengePanel: React.FC<{
             type="button"
             disabled={busy}
             onClick={handleSend}
-            className="w-full py-2.5 rounded-xl bg-accent text-black text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 transition-opacity"
+            className="w-full py-2.5 rounded-xl bg-foreground text-background text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 transition-opacity"
           >
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Swords size={16} />}
             Send Challenge
@@ -368,7 +368,7 @@ const ChallengePanel: React.FC<{
                   type="button"
                   disabled={busy}
                   onClick={handleSubmitScore}
-                  className="px-3 py-1.5 rounded-lg bg-accent text-black text-xs font-medium disabled:opacity-50 cursor-pointer hover:opacity-90"
+                  className="px-3 py-1.5 rounded-lg bg-foreground text-background text-xs font-medium disabled:opacity-50 cursor-pointer hover:opacity-90"
                 >
                   Submit
                 </button>
@@ -402,7 +402,7 @@ const ChallengePanel: React.FC<{
                           type="button"
                           disabled={busy}
                           onClick={() => handleAccept(c.id)}
-                          className="px-2 py-1 text-xs rounded-lg bg-accent text-black cursor-pointer hover:opacity-90"
+                          className="px-2 py-1 text-xs rounded-lg bg-foreground text-background cursor-pointer hover:opacity-90"
                         >
                           Accept
                         </button>
@@ -443,7 +443,7 @@ const ChallengePanel: React.FC<{
                 type="button"
                 onClick={() => setRange(r)}
                 className={`px-2 py-1 text-[10px] rounded-full border cursor-pointer transition-colors ${
-                  range === r ? 'bg-accent text-black border-accent' : 'border-border text-muted hover:text-foreground hover:bg-card-hover'
+                  range === r ? 'bg-foreground text-background border-accent' : 'border-border text-muted hover:text-foreground hover:bg-card-hover'
                 }`}
               >
                 {r}
@@ -539,7 +539,7 @@ const ChallengePanel: React.FC<{
                         setGameId(p.gameId);
                         setTab('challenge');
                       }}
-                      className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent text-black cursor-pointer hover:opacity-90"
+                      className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-foreground text-background cursor-pointer hover:opacity-90"
                     >
                       Challenge
                     </button>

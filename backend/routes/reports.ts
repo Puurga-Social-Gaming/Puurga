@@ -4,6 +4,7 @@ import sequelize from '../config/database';
 import { supabaseAuth, supabaseAuth as auth, AuthRequest } from '../middleware/supabaseAuth';
 import { superAdminAuth } from '../middleware/superAdminAuth';
 import { logSuperAdminAction } from '../utils/auditLogger';
+import { assertSafeSqlIdentifier, SAFE_CONTENT_TABLES } from '../utils/sqlSafe';
 
 const router = express.Router();
 
@@ -44,9 +45,10 @@ router.post('/', auth, async (req: AuthRequest, res) => {
       targetType === 'post' ? 'posts' :
       targetType === 'comment' ? 'comments' :
       targetType === 'message' ? 'messages' : 'users';
+    const safeTable = assertSafeSqlIdentifier(table, SAFE_CONTENT_TABLES, 'table');
 
     const found = await sequelize.query(
-      `SELECT 1 FROM ${table} WHERE id = :targetId LIMIT 1`,
+      `SELECT 1 FROM ${safeTable} WHERE id = :targetId LIMIT 1`,
       { replacements: { targetId }, type: QueryTypes.SELECT }
     );
     if (!found.length) {

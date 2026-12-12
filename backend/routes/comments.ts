@@ -64,7 +64,7 @@ router.get('/posts/:postId/comments', auth, async (req: AuthRequest, res) => {
     // Fetch user profiles
     const profiles = await Profile.findAll({
       where: { id: userIds },
-      attributes: ['id', 'full_name', 'username', 'avatar_url']
+      attributes: ['id', 'full_name', 'username', 'avatar_url', 'certification_slug', 'logo_certified']
     });
 
     const profileMap = new Map();
@@ -76,11 +76,10 @@ router.get('/posts/:postId/comments', auth, async (req: AuthRequest, res) => {
     if (commentIds.length > 0) {
       let likeRows: any[] = [];
       try {
-        const [rows] = await sequelize.query(
+        likeRows = (await sequelize.query(
           `SELECT comment_id, user_id FROM comment_likes WHERE comment_id IN (:commentIds)`,
-          { replacements: { commentIds } }
-        );
-        likeRows = rows as any[];
+          { replacements: { commentIds }, type: QueryTypes.SELECT }
+        )) as any[];
       } catch (err: any) {
         // Ignore if table doesn't exist
       }
@@ -139,6 +138,10 @@ router.get('/posts/:postId/comments', auth, async (req: AuthRequest, res) => {
           name: profileMap.get(comment.user_id)?.full_name || 'Unknown User',
           username: profileMap.get(comment.user_id)?.username || 'unknown',
           avatar: normalizeImageUrl(profileMap.get(comment.user_id)?.avatar_url) || '',
+          certificationSlug: profileMap.get(comment.user_id)?.certification_slug || null,
+          certification_slug: profileMap.get(comment.user_id)?.certification_slug || null,
+          logoCertified: Boolean(profileMap.get(comment.user_id)?.logo_certified),
+          logo_certified: Boolean(profileMap.get(comment.user_id)?.logo_certified),
         },
       };
     });
@@ -446,70 +449,62 @@ router.put('/comments/:id', auth, async (req: AuthRequest, res) => {
 
 // POST /api/comments/:id/like — toggle like on a comment
 router.post('/comments/:id/like', auth, validateNotGhosted, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id: commentId } = req.params;
     const userId = req.user?.id;
     if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
-    const { data: comment, error: commentError } = await supabaseClient
-      .from('comments')
-      .select('id, user_id, post_id')
-      .eq('id', commentId)
-      .single();
-
-    if (commentError || !comment) {
+    const comment = await Comment.findByPk(commentId, {
+      attributes: ['id', 'user_id', 'post_id'],
+    });
+    if (!comment) {
       return res.status(404).json({ error: 'Comment not found' });
     }
 
-    if (await areBlocked(userId, comment.user_id)) {
+    if (await areBlocked(userId, (comment as any).user_id)) {
       return res.status(403).json({ error: 'Cannot like due to a block', code: 'USER_BLOCKED' });
     }
 
-    const { data: existing } = await supabaseClient
-      .from('comment_likes')
-      .select('id')
-      .eq('comment_id', commentId)
-      .eq('user_id', userId)
-      .maybeSingle();
-
     let liked = false;
-    if (existing?.id) {
-      const { error: delError } = await supabaseClient
-        .from('comment_likes')
-        .delete()
-        .eq('id', existing.id);
-      if (delError) {
-        if (delError.code === '42P01') {
-          return res.status(503).json({ error: 'Comment likes not available yet. Run migration 20260716_comment_likes.sql' });
-        }
-        throw delError;
+    try {
+      const existing = await sequelize.query(
+        `SELECT id FROM comment_likes WHERE comment_id = :commentId AND user_id = :userId LIMIT 1`,
+        { replacements: { commentId, userId }, type: QueryTypes.SELECT }
+      ) as Array<{ id: string }>;
+
+      if (existing.length > 0) {
+        await sequelize.query(
+          `DELETE FROM comment_likes WHERE id = :id`,
+          { replacements: { id: existing[0].id } }
+        );
+        liked = false;
+      } else {
+        await sequelize.query(
+          `INSERT INTO comment_likes (comment_id, user_id, created_at)
+           VALUES (:commentId, :userId, NOW())
+           ON CONFLICT (comment_id, user_id) DO NOTHING`,
+          { replacements: { commentId, userId } }
+        );
+        liked = true;
       }
-      liked = false;
-    } else {
-      const { error: insertError } = await supabaseClient.from('comment_likes').insert({
-        comment_id: commentId,
-        user_id: userId,
-        created_at: new Date().toISOString(),
-      });
-      if (insertError) {
-        if (insertError.code === '42P01') {
-          return res.status(503).json({ error: 'Comment likes not available yet. Run migration 20260716_comment_likes.sql' });
-        }
-        throw insertError;
+    } catch (err: any) {
+      const msg = String(err?.message || err?.parent?.message || '');
+      if (err?.parent?.code === '42P01' || /comment_likes/i.test(msg)) {
+        return res.status(503).json({
+          error: 'Comment likes not available yet. Apply comment_likes migration.',
+        });
       }
-      liked = true;
+      throw err;
     }
 
-    const { count } = await supabaseClient
-      .from('comment_likes')
-      .select('*', { count: 'exact', head: true })
-      .eq('comment_id', commentId);
+    const countRows = await sequelize.query(
+      `SELECT COUNT(*)::int AS count FROM comment_likes WHERE comment_id = :commentId`,
+      { replacements: { commentId }, type: QueryTypes.SELECT }
+    ) as Array<{ count: number }>;
 
     res.json({
       liked,
-      likes: count || 0,
+      likes: countRows[0]?.count || 0,
       commentId,
     });
   } catch (error) {
@@ -584,10 +579,8 @@ router.delete('/comments/:id', auth, async (req: AuthRequest, res) => {
   }
 });
 
-// POST /api/comments/:id/purge - Purge a comment
-router.post('/comments/:id/purge', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
+// POST /api/comments/:id/purge - Purge a comment (Postgres)
+router.post('/comments/:id/purge', auth, validateNotGhosted, async (req: AuthRequest, res) => {
   try {
     const { id } = req.params;
     const userId = req.user?.id;
@@ -596,124 +589,78 @@ router.post('/comments/:id/purge', auth, async (req: AuthRequest, res) => {
       return res.status(401).json({ error: 'User not authenticated' });
     }
 
-    // Get comment to find the target user
-    const { data: comment, error: commentError } = await supabaseClient
-      .from('comments')
-      .select('user_id, post_id')
-      .eq('id', id)
-      .single();
-
-    if (commentError || !comment) {
+    const comment = await Comment.findByPk(id);
+    if (!comment) {
       return res.status(404).json({ error: 'Comment not found' });
     }
 
     const targetUserId = comment.user_id;
-
-    // Check if user has already purged this comment
-    const { data: existingPurge, error: checkError } = await supabaseClient
-      .from('purges')
-      .select('*')
-      .eq('target_type', 'comment')
-      .eq('target_id', id)
-      .eq('actor_id', userId)
-      .single();
-
-    if (checkError && checkError.code !== 'PGRST116') {
-      throw checkError;
+    if (String(userId) === String(targetUserId)) {
+      return res.status(403).json({ error: 'You cannot purge your own comment' });
     }
 
+    const existingRows = (await sequelize.query(
+      `SELECT id FROM purges
+       WHERE target_type = 'comment' AND target_id = :id AND actor_id = :userId
+       LIMIT 1`,
+      { replacements: { id, userId }, type: QueryTypes.SELECT }
+    )) as Array<{ id: string }>;
+
     let purged = false;
-    let totalPurges = 0;
 
-    if (existingPurge) {
-      // Remove purge
-      const { error: deleteError } = await supabaseClient
-        .from('purges')
-        .delete()
-        .eq('id', existingPurge.id);
-
-      if (deleteError) throw deleteError;
+    if (existingRows[0]?.id) {
+      await sequelize.query(`DELETE FROM purges WHERE id = :purgeId`, {
+        replacements: { purgeId: existingRows[0].id },
+      });
       purged = false;
     } else {
-      // Add purge
-      const { error: insertError } = await supabaseClient
-        .from('purges')
-        .insert({
-          actor_id: userId,
-          target_user_id: targetUserId,
-          target_type: 'comment',
-          target_id: id,
-          comment_id: id,
-          created_at: new Date().toISOString(),
-        });
-
-      if (insertError) throw insertError;
+      await sequelize.query(
+        `INSERT INTO purges (actor_id, target_user_id, target_type, target_id, comment_id, created_at)
+         VALUES (:userId, :targetUserId, 'comment', :id, :id, NOW())
+         ON CONFLICT (actor_id, target_type, target_id) DO NOTHING`,
+        { replacements: { userId, targetUserId, id } }
+      );
       purged = true;
     }
 
-    // Get total purge count for this comment
-    const { data: purgeCount, error: countError } = await supabaseClient
-      .from('purges')
-      .select('*', { count: 'exact' })
-      .eq('target_type', 'comment')
-      .eq('target_id', id);
+    const countRows = (await sequelize.query(
+      `SELECT COUNT(*)::int AS count FROM purges
+       WHERE target_type = 'comment' AND target_id = :id`,
+      { replacements: { id }, type: QueryTypes.SELECT }
+    )) as Array<{ count: number }>;
+    const totalPurges = countRows[0]?.count || 0;
+    const commentHidden = totalPurges >= POST_PURGE_THRESHOLD;
 
-    if (countError) throw countError;
-    totalPurges = purgeCount?.length || 0;
+    await Comment.update(
+      { is_purged: commentHidden },
+      { where: { id } }
+    );
 
-    // Update comment purge count
-    const { error: updateError } = await supabaseClient
-      .from('comments')
-      .update({
-        purge_count: totalPurges,
-        is_purged: totalPurges >= POST_PURGE_THRESHOLD,
-        purged_at: totalPurges >= POST_PURGE_THRESHOLD ? new Date().toISOString() : null,
-      })
-      .eq('id', id);
+    try {
+      const userCountRows = (await sequelize.query(
+        `SELECT COUNT(*)::int AS count FROM purges WHERE target_user_id = :targetUserId`,
+        { replacements: { targetUserId }, type: QueryTypes.SELECT }
+      )) as Array<{ count: number }>;
+      const userTotalPurges = userCountRows[0]?.count || 0;
 
-    if (updateError) {
-      console.error('Error updating comment purge count:', updateError);
-    }
-
-    // Update user's total purge count
-    const { data: userPurgeCount, error: userCountError } = await supabaseClient
-      .from('purges')
-      .select('*', { count: 'exact' })
-      .eq('target_user_id', targetUserId);
-
-    if (!userCountError && userPurgeCount) {
-      const userTotalPurges = userPurgeCount.length;
-
-      // Check if user should go into ghost mode (PROFILE_PURGE_THRESHOLD+ total purges)
+      const profileUpdate: Record<string, unknown> = {
+        purge_count: userTotalPurges,
+        updated_at: new Date(),
+      };
       if (userTotalPurges >= PROFILE_PURGE_THRESHOLD) {
-        await supabaseClient
-          .from('profiles')
-          .update({
-            is_ghost: true,
-            ghosted_at: new Date().toISOString(),
-            purge_count: userTotalPurges,
-            ghost_status: 'ghosted',
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', targetUserId);
-      } else {
-        // Update purge count and status
-        const ghostStatus = userTotalPurges >= 7 ? 'warning' : 'active';
-        await supabaseClient
-          .from('profiles')
-          .update({
-            purge_count: userTotalPurges,
-            ghost_status: ghostStatus,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', targetUserId);
+        profileUpdate.is_ghost = true;
+        profileUpdate.is_ghost_mode = true;
+        profileUpdate.ghosted_at = new Date();
       }
+      await Profile.update(profileUpdate, { where: { id: targetUserId } });
+    } catch (profileErr) {
+      console.warn('Comment purge: profile counter update skipped:', profileErr);
     }
 
     res.json({
       purged,
       purges: totalPurges,
-      commentHidden: totalPurges >= POST_PURGE_THRESHOLD,
+      commentHidden,
     });
   } catch (error) {
     console.error('Error handling comment purge:', error);

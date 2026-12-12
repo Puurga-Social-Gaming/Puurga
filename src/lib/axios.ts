@@ -47,23 +47,20 @@ api.interceptors.response.use(
 
     const isExpectedBusiness =
       status === 403 &&
-      /credits|not allowed|forbidden|blocked|privacy/i.test(
+      /credits|not allowed|forbidden|blocked|privacy|purgatory status not found|not found/i.test(
         String(error.response?.data?.error || error.response?.data?.message || '')
       );
+    const quiet404 =
+      status === 404 &&
+      /purgatory\/status|redemption|survival/i.test(String(error.config?.url || ''));
 
-    if (isTransient || isExpectedBusiness) {
-      if (import.meta.env.DEV) {
-        console.warn(isExpectedBusiness ? 'ℹ️ Expected API response:' : '⏳ Transient API issue:', {
-          url: error.config?.url,
-          status: status ?? 'network',
-          message: error.response?.data?.error || error.response?.data?.message || error.message,
-        });
-      }
-    } else {
-      console.error('❌ Response error:', {
-        message: error.message,
-        status,
-        data: error.response?.data,
+    if (isTransient || isExpectedBusiness || quiet404) {
+      // Keep console clean for expected soft-fails
+    } else if (import.meta.env.DEV) {
+      console.warn('API error:', {
+        url: error.config?.url,
+        status: status ?? 'network',
+        message: error.response?.data?.error || error.response?.data?.message || error.message,
       });
     }
 

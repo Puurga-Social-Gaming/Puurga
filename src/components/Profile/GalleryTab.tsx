@@ -172,7 +172,7 @@ const GalleryTab: React.FC = () => {
                     image.category === 'profile'
                       ? 'bg-blue-500/80 text-white'
                       : image.category === 'cover'
-                        ? 'bg-purple-500/80 text-white'
+                        ? 'bg-blue-500/80 text-white'
                         : 'bg-orange-500/80 text-white'
                   }`}
                 >

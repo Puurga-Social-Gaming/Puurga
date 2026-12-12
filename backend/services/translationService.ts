@@ -1,5 +1,8 @@
 ﻿import OpenAI from 'openai';
-import { requireSupabaseAdmin } from '../config/supabase';
+import { QueryTypes } from 'sequelize';
+import sequelize from '../config/database';
+import Profile from '../models/Profile';
+import UserSettings from '../models/UserSettings';
 
 const openai = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY || 'mock-key',
@@ -65,32 +68,28 @@ function heuristicDetect(text: string): string {
   return 'en';
 }
 
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value
+  );
+}
+
 export class TranslationService {
   static normalizeLang = normalizeLang;
 
   static async getUserLanguage(userId: string): Promise<string> {
-    const supabaseAdminClient = requireSupabaseAdmin();
     try {
-      const { data } = await supabaseAdminClient
-        .from('profiles')
-        .select('language')
-        .eq('id', userId)
-        .maybeSingle();
-      return normalizeLang(data?.language);
+      const profile = await Profile.findByPk(userId, { attributes: ['language'] });
+      return normalizeLang((profile as any)?.language);
     } catch {
       return 'en';
     }
   }
 
   static async userWantsAutoTranslate(userId: string): Promise<boolean> {
-    const supabaseAdminClient = requireSupabaseAdmin();
     try {
-      const { data } = await supabaseAdminClient
-        .from('user_settings')
-        .select('settings')
-        .eq('user_id', userId)
-        .maybeSingle();
-      const settings = (data?.settings || {}) as Record<string, unknown>;
+      const row = await UserSettings.findOne({ where: { user_id: userId } });
+      const settings = ((row as any)?.settings || {}) as Record<string, unknown>;
       if (typeof settings.alwaysTranslateMessages === 'boolean') {
         return settings.alwaysTranslateMessages;
       }
@@ -149,6 +148,51 @@ export class TranslationService {
     return detected || claimedNorm || 'en';
   }
 
+  private static async getCachedTranslation(
+    sourceType: string,
+    sourceId: string,
+    target: string
+  ): Promise<string | null> {
+    if (!sourceId || !isUuid(sourceId)) return null;
+    try {
+      const rows = await sequelize.query<{ translated_text: string }>(
+        `SELECT translated_text FROM translations
+         WHERE source_type = :sourceType AND source_id = :sourceId::uuid
+           AND target_language = :target
+         LIMIT 1`,
+        {
+          replacements: { sourceType, sourceId, target },
+          type: QueryTypes.SELECT,
+        }
+      );
+      return rows[0]?.translated_text || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private static async saveCachedTranslation(
+    sourceType: string,
+    sourceId: string,
+    target: string,
+    translatedText: string
+  ): Promise<void> {
+    if (!sourceId || !isUuid(sourceId) || !translatedText) return;
+    try {
+      await sequelize.query(
+        `INSERT INTO translations (source_type, source_id, target_language, translated_text)
+         VALUES (:sourceType, :sourceId::uuid, :target, :translatedText)
+         ON CONFLICT (source_type, source_id, target_language)
+         DO UPDATE SET translated_text = EXCLUDED.translated_text`,
+        {
+          replacements: { sourceType, sourceId, target, translatedText },
+        }
+      );
+    } catch (err) {
+      console.warn('Failed to cache translation:', err);
+    }
+  }
+
   /**
    * Translate content to target language. Uses DB cache when sourceId is provided.
    */
@@ -159,55 +203,29 @@ export class TranslationService {
     targetLanguage: string,
     claimedLanguage?: string | null
   ): Promise<string> {
-    const supabaseAdminClient = requireSupabaseAdmin();
     if (!content?.trim()) return content || '';
 
     const target = normalizeLang(targetLanguage);
-    // Always resolve real source language from the text — UI locale is often wrong
     const source = await this.resolveSourceLanguage(content, claimedLanguage);
 
     if (source === target) return content;
 
     try {
       if (sourceType !== 'text' || sourceId) {
-        const { data: cached } = await supabaseAdminClient
-          .from('translations')
-          .select('translated_text')
-          .eq('source_type', sourceType)
-          .eq('source_id', sourceId)
-          .eq('target_language', target)
-          .maybeSingle();
-
-        // Ignore bad cache that equals the original OR old mock "[fr] text" entries
+        const cached = await this.getCachedTranslation(sourceType, sourceId, target);
         if (
-          cached?.translated_text &&
-          cached.translated_text.trim() !== content.trim() &&
-          !this.isMockTranslation(cached.translated_text, content)
+          cached &&
+          cached.trim() !== content.trim() &&
+          !this.isMockTranslation(cached, content)
         ) {
-          return cached.translated_text;
+          return cached;
         }
       }
 
       const translatedText = await this.runTranslation(content, target, source);
 
       if (translatedText && sourceType !== 'text') {
-        const { error: upsertError } = await supabaseAdminClient.from('translations').upsert(
-          {
-            source_type: sourceType,
-            source_id: sourceId,
-            target_language: target,
-            translated_text: translatedText,
-          },
-          { onConflict: 'source_type,source_id,target_language' }
-        );
-        if (upsertError) {
-          await supabaseAdminClient.from('translations').insert({
-            source_type: sourceType,
-            source_id: sourceId,
-            target_language: target,
-            translated_text: translatedText,
-          });
-        }
+        await this.saveCachedTranslation(sourceType, sourceId, target, translatedText);
       }
 
       return translatedText;
@@ -224,7 +242,6 @@ export class TranslationService {
     recipientId: string;
     claimedLanguage?: string | null;
   }): Promise<{ translatedContent: string | null; translatedLanguage: string | null }> {
-    const supabaseAdminClient = requireSupabaseAdmin();
     const target = await this.getUserLanguage(params.recipientId);
     if (!params.content?.trim()) {
       return { translatedContent: null, translatedLanguage: null };
@@ -269,18 +286,16 @@ export class TranslationService {
     sourceLanguage?: string
   ): Promise<string | null> {
     try {
-      const source = sourceLanguage || 'Autodetect';
       const langpair =
         !sourceLanguage ||
         sourceLanguage === 'autodetect' ||
         sourceLanguage === 'Autodetect' ||
         sourceLanguage === targetLanguage
           ? `Autodetect|${targetLanguage}`
-          : `${source}|${targetLanguage}`;
+          : `${sourceLanguage}|${targetLanguage}`;
 
-      // Free public endpoint — no API key required for light usage
       const url =
-        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(content.slice(0, 450))}` +
+        `https://api.mymemory.translated.net/get?q=${encodeURIComponent(content.slice(0, 1500))}` +
         `&langpair=${encodeURIComponent(langpair)}`;
 
       const res = await fetch(url, {
@@ -294,7 +309,6 @@ export class TranslationService {
       };
       const translated = data?.responseData?.translatedText?.trim();
       if (!translated) return null;
-      // MyMemory sometimes returns "QUERY LENGTH LIMIT EXCEEDED" etc.
       if (/QUERY LENGTH|INVALID|ERROR/i.test(translated)) return null;
       if (this.isMockTranslation(translated, content)) return null;
       return translated;
@@ -341,7 +355,6 @@ export class TranslationService {
       ? LANG_NAMES[sourceLanguage] || sourceLanguage
       : null;
 
-    // 1) OpenAI when configured
     if (process.env.OPENAI_API_KEY) {
       try {
         const response = await openai.chat.completions.create({
@@ -371,7 +384,6 @@ export class TranslationService {
       }
     }
 
-    // 2) Free public translators (no i18n — i18n only covers fixed UI strings)
     const myMemory = await this.translateViaMyMemory(content, targetLanguage, sourceLanguage);
     if (myMemory) return myMemory;
 

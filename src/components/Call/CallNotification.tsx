@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Phone, Video, X, PhoneCall } from 'lucide-react';
 import { useUser } from '../../context/UserContext';
-import { supabase } from '../../lib/supabaseClient';
 import Avatar from '../Avatar';
 import ProfileLink from '../Profile/ProfileLink';
+import api from '../../services/api';
+import websocketService from '../../services/websocketService';
 
 interface CallInvite {
   id: string;
@@ -13,8 +14,14 @@ interface CallInvite {
   conversation_id: string;
   call_type: 'audio' | 'video';
   room_id: string;
-  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'missed';
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'missed' | 'ended';
   created_at: string;
+  caller?: {
+    id: string;
+    full_name: string;
+    username?: string | null;
+    avatar_url: string | null;
+  } | null;
 }
 
 interface CallNotificationProps {
@@ -36,99 +43,103 @@ const CallNotification: React.FC<CallNotificationProps> = ({
     avatar_url: string | null;
   } | null>(null);
 
+  const showInvite = useCallback((invite: CallInvite, caller?: CallInvite['caller']) => {
+    if (!invite || invite.status !== 'pending') return;
+    if (user?.id && String(invite.callee_id) !== String(user.id)) return;
+    setPendingInvite(invite);
+    if (caller) {
+      setCallerInfo({
+        full_name: caller.full_name,
+        username: caller.username,
+        avatar_url: caller.avatar_url,
+      });
+    } else if (invite.caller) {
+      setCallerInfo({
+        full_name: invite.caller.full_name,
+        username: invite.caller.username,
+        avatar_url: invite.caller.avatar_url,
+      });
+    }
+  }, [user?.id]);
+
+  // Live invites via websocket
   useEffect(() => {
-    if (!user || !supabase) return;
+    if (!user?.id) return;
 
-    const channel = supabase
-      .channel('call_invites')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'call_invites',
-          filter: `callee_id=eq.${user.id}`,
-        },
-        async (payload: any) => {
-          const invite = payload.new as CallInvite;
-          if (invite.status === 'pending') {
-            setPendingInvite(invite);
-
-            const { data: callerData } = await supabase
-              .from('profiles')
-              .select('full_name, username, avatar_url')
-              .eq('id', invite.caller_id)
-              .single();
-
-            if (callerData) {
-              setCallerInfo(callerData);
-            }
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'call_invites',
-        },
-        (payload: any) => {
-          const invite = payload.new as CallInvite;
-          if (
-            pendingInvite?.id === invite.id &&
-            invite.status !== 'pending'
-          ) {
-            setPendingInvite(null);
-            setCallerInfo(null);
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [user, pendingInvite?.id]);
-
-  useEffect(() => {
-    if (pendingInvite && !currentCallRoomId) {
-      const timeout = setTimeout(() => {
+    const onInvite = (payload: any) => {
+      const invite = (payload?.invite || payload) as CallInvite;
+      const action = payload?.action;
+      if (action === 'incoming' || invite?.status === 'pending') {
+        showInvite(invite, payload?.caller || invite?.caller);
+        return;
+      }
+      if (pendingInvite?.id && invite?.id === pendingInvite.id && action) {
         setPendingInvite(null);
         setCallerInfo(null);
-        if (supabase) {
-          supabase
-            .from('call_invites')
-            .update({ status: 'missed', ended_at: new Date().toISOString() })
-            .eq('id', pendingInvite.id);
-        }
-      }, 45000);
+      }
+    };
 
-      return () => clearTimeout(timeout);
-    }
+    const unsub = websocketService.on('call_invite_update', onInvite);
+    return () => {
+      unsub();
+    };
+  }, [user?.id, pendingInvite?.id, showInvite]);
+
+  // Poll pending invites (covers missed WS / cold start)
+  useEffect(() => {
+    if (!user?.id || currentCallRoomId) return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await api.get('/calls/invite/pending');
+        const list = Array.isArray(res.data) ? res.data : [];
+        if (cancelled || list.length === 0) return;
+        const next = list[0] as CallInvite;
+        showInvite(next, next.caller);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    void poll();
+    const timer = setInterval(poll, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [user?.id, currentCallRoomId, showInvite]);
+
+  // Auto-miss after 45s
+  useEffect(() => {
+    if (!pendingInvite || currentCallRoomId) return;
+    const timeout = setTimeout(() => {
+      const id = pendingInvite.id;
+      setPendingInvite(null);
+      setCallerInfo(null);
+      api.post('/calls/end', { roomId: pendingInvite.room_id, status: 'missed' }).catch(() => {});
+      void id;
+    }, 45000);
+    return () => clearTimeout(timeout);
   }, [pendingInvite, currentCallRoomId]);
 
   const handleAccept = () => {
-    if (pendingInvite) {
-      onAccept(pendingInvite);
-      setPendingInvite(null);
-      setCallerInfo(null);
-    }
+    if (!pendingInvite) return;
+    onAccept(pendingInvite);
+    setPendingInvite(null);
+    setCallerInfo(null);
   };
 
   const handleDecline = async () => {
-    if (pendingInvite) {
-      if (supabase) {
-        await supabase
-          .from('call_invites')
-          .update({ status: 'declined', ended_at: new Date().toISOString() })
-          .eq('id', pendingInvite.id);
-      }
-
-      onDecline(pendingInvite);
-      setPendingInvite(null);
-      setCallerInfo(null);
+    if (!pendingInvite) return;
+    try {
+      await api.post(`/calls/invite/${pendingInvite.id}/decline`);
+    } catch {
+      /* still dismiss UI */
     }
+    onDecline(pendingInvite);
+    setPendingInvite(null);
+    setCallerInfo(null);
   };
 
   if (!pendingInvite || currentCallRoomId) return null;
@@ -139,7 +150,7 @@ const CallNotification: React.FC<CallNotificationProps> = ({
         initial={{ opacity: 0, y: -100 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -100 }}
-        className="fixed top-4 right-4 z-[9998] bg-card border border-border rounded-2xl shadow-2xl p-4 max-w-sm"
+        className="fixed top-[max(1rem,env(safe-area-inset-top))] left-3 right-3 sm:left-auto sm:right-4 z-[9998] bg-card border border-border rounded-2xl shadow-2xl p-4 sm:max-w-sm"
       >
         <div className="flex items-center gap-4">
           <div className="relative">
@@ -160,8 +171,11 @@ const CallNotification: React.FC<CallNotificationProps> = ({
               )}
             </div>
           </div>
-          <div className="flex-1">
-            <ProfileLink username={callerInfo?.username} className="font-semibold text-foreground hover:text-accent block">
+          <div className="flex-1 min-w-0">
+            <ProfileLink
+              username={callerInfo?.username}
+              className="font-semibold text-foreground hover:text-accent block truncate"
+            >
               {callerInfo?.full_name || 'Someone'}
             </ProfileLink>
             <p className="text-sm text-muted">
@@ -171,15 +185,17 @@ const CallNotification: React.FC<CallNotificationProps> = ({
         </div>
         <div className="flex items-center gap-3 mt-4">
           <button
-            onClick={handleDecline}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-colors"
+            type="button"
+            onClick={() => void handleDecline()}
+            className="flex-1 flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl transition-colors touch-manipulation"
           >
             <X size={18} />
             <span>Decline</span>
           </button>
           <button
+            type="button"
             onClick={handleAccept}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 bg-green-500 hover:bg-green-600 text-white rounded-xl transition-colors"
+            className="flex-1 flex items-center justify-center gap-2 px-4 py-3 sm:py-2.5 bg-green-500 hover:bg-green-600 text-white rounded-xl transition-colors touch-manipulation"
           >
             <Phone size={18} />
             <span>Accept</span>

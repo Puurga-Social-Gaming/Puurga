@@ -1,7 +1,9 @@
 ﻿import express from 'express';
+import { QueryTypes } from 'sequelize';
+import sequelize from '../config/database';
 import { TranslationService } from '../services/translationService';
-import { requireSupabase, requireSupabaseAdmin } from '../config/supabase';
 import { supabaseAuth as auth, AuthRequest } from '../middleware/supabaseAuth';
+import { assertSafeSqlIdentifier, SAFE_CONTENT_TABLES } from '../utils/sqlSafe';
 
 const router = express.Router();
 
@@ -14,64 +16,83 @@ const TABLE_BY_TYPE: Record<string, string> = {
   story: 'statuses',
 };
 
+async function loadContent(
+  sourceType: string,
+  sourceId: string
+): Promise<{ content: string; claimedLanguage: string } | null> {
+  const table = TABLE_BY_TYPE[sourceType];
+  if (!table) return null;
+
+  try {
+    if (sourceType === 'notification') {
+      const rows = await sequelize.query<{
+        message?: string;
+        title?: string;
+        language?: string;
+      }>(
+        `SELECT message, title, language FROM notifications WHERE id = :id LIMIT 1`,
+        { replacements: { id: sourceId }, type: QueryTypes.SELECT }
+      );
+      const data = rows[0];
+      if (!data) return null;
+      return {
+        content: data.message || data.title || '',
+        claimedLanguage: TranslationService.normalizeLang(data.language),
+      };
+    }
+
+    const safeTable = assertSafeSqlIdentifier(table, SAFE_CONTENT_TABLES, 'table');
+
+    // posts / comments / messages / stories — language column may be missing
+    try {
+      const rows = await sequelize.query<{ content?: string; language?: string }>(
+        `SELECT content, language FROM ${safeTable} WHERE id = :id LIMIT 1`,
+        { replacements: { id: sourceId }, type: QueryTypes.SELECT }
+      );
+      const data = rows[0];
+      if (!data) return null;
+      return {
+        content: data.content || '',
+        claimedLanguage: TranslationService.normalizeLang(data.language),
+      };
+    } catch {
+      const rows = await sequelize.query<{ content?: string }>(
+        `SELECT content FROM ${safeTable} WHERE id = :id LIMIT 1`,
+        { replacements: { id: sourceId }, type: QueryTypes.SELECT }
+      );
+      const data = rows[0];
+      if (!data) return null;
+      return { content: data.content || '', claimedLanguage: 'en' };
+    }
+  } catch (err) {
+    console.warn('translate loadContent failed:', err);
+    return null;
+  }
+}
+
 /**
  * POST /api/translate
  * Translate stored content by id.
  * Body: { sourceType, sourceId, targetLanguage }
  */
 router.post('/', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { sourceType, sourceId, targetLanguage } = req.body || {};
 
     if (!sourceType || !sourceId || !targetLanguage) {
-      return res.status(400).json({ error: 'Missing required fields: sourceType, sourceId, targetLanguage' });
+      return res.status(400).json({
+        error: 'Missing required fields: sourceType, sourceId, targetLanguage',
+      });
     }
 
-    const table = TABLE_BY_TYPE[sourceType];
-    if (!table) {
+    if (!TABLE_BY_TYPE[sourceType]) {
       return res.status(400).json({ error: 'Invalid source type' });
     }
 
-    const db = supabaseAdminClient || supabaseClient;
-    let content = '';
-    let claimedLanguage = 'en';
+    const loaded = await loadContent(sourceType, sourceId);
+    if (!loaded) return res.status(404).json({ error: 'Content not found' });
 
-    if (sourceType === 'notification') {
-      const { data, error } = await db
-        .from(table)
-        .select('message, title, language')
-        .eq('id', sourceId)
-        .maybeSingle();
-      if (error || !data) return res.status(404).json({ error: 'Content not found' });
-      content = data.message || data.title || '';
-      claimedLanguage = TranslationService.normalizeLang(data.language);
-    } else if (sourceType === 'story') {
-      const { data, error } = await db
-        .from(table)
-        .select('content, language')
-        .eq('id', sourceId)
-        .maybeSingle();
-      if (error || !data) return res.status(404).json({ error: 'Content not found' });
-      content = data.content || '';
-      claimedLanguage = TranslationService.normalizeLang(data.language);
-    } else {
-      const { data, error } = await db
-        .from(table)
-        .select('content, language')
-        .eq('id', sourceId)
-        .maybeSingle();
-
-      if (error || !data) {
-        const retry = await db.from(table).select('content').eq('id', sourceId).maybeSingle();
-        if (retry.error || !retry.data) return res.status(404).json({ error: 'Content not found' });
-        content = retry.data.content || '';
-      } else {
-        content = data.content || '';
-        claimedLanguage = TranslationService.normalizeLang((data as any).language);
-      }
-    }
+    const { content, claimedLanguage } = loaded;
 
     if (!content.trim()) {
       return res.json({
@@ -82,7 +103,6 @@ router.post('/', auth, async (req: AuthRequest, res) => {
     }
 
     const target = TranslationService.normalizeLang(targetLanguage);
-    // Detect real language from text — stored language is often the sender UI locale
     const originalLanguage = await TranslationService.resolveSourceLanguage(
       content,
       claimedLanguage
@@ -105,8 +125,7 @@ router.post('/', auth, async (req: AuthRequest, res) => {
       originalLanguage
     );
 
-    const unchanged =
-      !translatedText || translatedText.trim() === content.trim();
+    const unchanged = !translatedText || translatedText.trim() === content.trim();
 
     res.json({
       translatedText: unchanged ? content : translatedText,
@@ -126,8 +145,6 @@ router.post('/', auth, async (req: AuthRequest, res) => {
  * Body: { text, targetLanguage, sourceLanguage? }
  */
 router.post('/text', auth, async (req: AuthRequest, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { text, targetLanguage, sourceLanguage } = req.body || {};
     if (!text || !targetLanguage) {

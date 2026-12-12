@@ -210,7 +210,7 @@ const SuperAdminAnalytics: React.FC = () => {
               onClick={() => setRange(r)}
               className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
                 range === r
-                  ? 'bg-accent text-black'
+                  ? 'bg-foreground text-background'
                   : 'text-muted hover:text-foreground'
               }`}
             >

@@ -434,16 +434,6 @@ const CertificationPanel: React.FC = () => {
                               className="w-full gap-1.5 justify-center"
                               disabled={!!submitting || !cert.canAfford}
                               onClick={() => {
-                                if (
-                                  !window.confirm(
-                                    `Pay ${formatCertPrice(cert.pricePoints ?? cert.price)} for ${cert.title}?` +
-                                      (cert.eligible
-                                        ? '\nYou are eligible — badge unlocks instantly after payment.'
-                                        : '\nPayment will be held until Super Admin confirms eligibility.')
-                                  )
-                                ) {
-                                  return;
-                                }
                                 submit(cert.slug, 'pay');
                               }}
                             >

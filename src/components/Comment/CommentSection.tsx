@@ -63,10 +63,15 @@ const CommentSection: React.FC<CommentSectionProps> = ({
       setIsLoading(true);
       const response = await api.get(`/posts/${postId}/comments`);
       const list = Array.isArray(response.data) ? response.data : [];
-      setComments(list);
-      if (onCommentCountChange) onCommentCountChange(list.length);
+      // Never wipe a non-empty local list with an empty error-ish payload
+      setComments((prev) => {
+        if (list.length === 0 && prev.length > 0) return prev;
+        if (onCommentCountChange) onCommentCountChange(list.length);
+        return list;
+      });
     } catch (error) {
       console.error('Error fetching comments:', error);
+      // Keep existing comments visible on transient failures
     } finally {
       setIsLoading(false);
     }
@@ -197,14 +202,14 @@ const CommentSection: React.FC<CommentSectionProps> = ({
             aria-label={t('comments.send', 'Send comment')}
             className={`absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
               canSend
-                ? 'bg-accent text-black hover:opacity-90'
+                ? 'bg-foreground text-background hover:opacity-90'
                 : 'bg-transparent text-muted opacity-50'
             }`}
           >
             {isSubmitting ? (
               <Loader2 size={15} className="animate-spin" />
             ) : (
-              <Send size={15} />
+              <Send size={18} />
             )}
           </button>
         </div>

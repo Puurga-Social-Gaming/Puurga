@@ -13,7 +13,7 @@ const THREAT_COLORS = [
   { max: 40, color: 'bg-yellow-500', label: 'Rising', icon: Activity },
   { max: 60, color: 'bg-orange-500', label: 'Dangerous', icon: Flame },
   { max: 80, color: 'bg-red-500', label: 'Hunted', icon: Flame },
-  { max: 100, color: 'bg-purple-500', label: 'Legendary', icon: Skull },
+  { max: 100, color: 'bg-blue-500', label: 'Legendary', icon: Skull },
 ];
 
 const ThreatMeter: React.FC<ThreatMeterProps> = ({ threatLevel, size = 'md', showLabel = true }) => {
