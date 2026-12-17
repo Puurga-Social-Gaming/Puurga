@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTheme } from '../../context/ThemeContext';
-import purgeDark from '../../puurge_img/purge_white.png';
+import purgeDark from '../../puurge_img/puurge_white.png';
 
 // Light-theme mark hosted on Supabase (local purge-light.png omitted from sync)
 const purgeLight =
