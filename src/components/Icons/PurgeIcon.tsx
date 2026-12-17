@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useTheme } from '../../context/ThemeContext';
-import purgeDark from '../../puurge_img/purge-dark.png';
-import purgeLight from '../../puurge_img/purge-light.png';
+import purgeDark from '../../puurge_img/purge_white.png';
+
+// Light-theme mark hosted on Supabase (local purge-light.png omitted from sync)
+const purgeLight =
+  'https://vhvxfnxtyrgiydztsonz.supabase.co/storage/v1/object/public/icons/purge.png';
 
 interface PurgeIconProps {
   size?: number;
@@ -9,8 +12,8 @@ interface PurgeIconProps {
 }
 
 /**
- * Theme-aware Purge mark (transparent PNGs from folder-1 logos).
- * Dark UI → orange scythe; Light UI → charcoal scythe.
+ * Theme-aware Purge mark.
+ * Dark UI → local white scythe; Light UI → original purge mark (Supabase).
  */
 const PurgeIcon: React.FC<PurgeIconProps> = ({ size = 14, className = '' }) => {
   const { theme } = useTheme();
