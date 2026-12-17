@@ -155,8 +155,8 @@ export const SurvivalProvider: React.FC<SurvivalProviderProps> = ({ children }) 
     try {
       const response = await api.get('/purgatory/status');
       return response.data;
-    } catch (err) {
-      console.error('Error fetching purgatory status:', err);
+    } catch {
+      // Soft-fail — page can render without blocking on missing status
       return null;
     }
   }, []);

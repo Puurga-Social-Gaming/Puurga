@@ -1,4 +1,7 @@
-﻿import { requireSupabase } from '../../config/supabase';
+﻿import { QueryTypes } from 'sequelize';
+import { requireSupabase, isSupabaseAvailable } from '../../config/supabase';
+import sequelize from '../../config/database';
+import { Profile } from '../../models';
 import { wsManager } from '../../websocketManager';
 import { SurvivalEngine } from './survival-engine';
 
@@ -23,30 +26,98 @@ interface RedemptionProgressBreakdown {
 }
 
 export class PurgatoryEngine {
+  /** Ensure a survival row exists (local Postgres). */
+  private static async ensureSurvivalRow(userId: string): Promise<any> {
+    const rows = (await sequelize.query(
+      `SELECT *
+       FROM user_survival_state
+       WHERE user_id = :userId
+       LIMIT 1`,
+      { replacements: { userId }, type: QueryTypes.SELECT }
+    )) as any[];
+
+    if (rows[0]) return rows[0];
+
+    await sequelize.query(
+      `INSERT INTO user_survival_state (user_id)
+       VALUES (:userId)
+       ON CONFLICT (user_id) DO NOTHING`,
+      { replacements: { userId } }
+    );
+
+    const created = (await sequelize.query(
+      `SELECT * FROM user_survival_state WHERE user_id = :userId LIMIT 1`,
+      { replacements: { userId }, type: QueryTypes.SELECT }
+    )) as any[];
+    return created[0] || null;
+  }
+
   static async getStatus(userId: string): Promise<PurgatoryStatus | null> {
-    const supabaseClient = requireSupabase();
-    const { data: state } = await supabaseClient
-      .from('user_survival_state')
-      .select('purgatory_status, purgatory_entered_at, redemption_progress, redemption_requested, redemption_request_at, purge_count, current_survival_state, reputation_score')
-      .eq('user_id', userId)
-      .single();
+    // Local Postgres path (primary)
+    try {
+      const state = await this.ensureSurvivalRow(userId);
+      if (state) {
+        const purgatory =
+          Boolean(state.purgatory_status) ||
+          Boolean(state.ghost_mode) ||
+          Boolean(state.ghost_status);
+        return {
+          purgatory_status: purgatory,
+          purgatory_entered_at: state.purgatory_entered_at || null,
+          redemption_progress: Number(state.redemption_progress || 0),
+          redemption_requested: Boolean(state.redemption_requested),
+          redemption_request_at: state.redemption_request_at || null,
+          purge_count: Number(state.purge_count || 0),
+          survival_state: state.current_survival_state || state.tier || 'SAFE',
+          reputation_score: Number(state.reputation_score ?? 100),
+        };
+      }
+    } catch (err) {
+      console.warn('PurgatoryEngine.getStatus postgres fallback:', err);
+    }
 
-    if (!state) return null;
+    // Legacy Supabase when configured
+    if (isSupabaseAvailable) {
+      try {
+        const supabaseClient = requireSupabase();
+        const { data: state } = await supabaseClient
+          .from('user_survival_state')
+          .select(
+            'purgatory_status, purgatory_entered_at, redemption_progress, redemption_requested, redemption_request_at, purge_count, current_survival_state, reputation_score'
+          )
+          .eq('user_id', userId)
+          .single();
+        if (state) {
+          return {
+            purgatory_status: state.purgatory_status || false,
+            purgatory_entered_at: state.purgatory_entered_at,
+            redemption_progress: state.redemption_progress || 0,
+            redemption_requested: state.redemption_requested || false,
+            redemption_request_at: state.redemption_request_at,
+            purge_count: state.purge_count || 0,
+            survival_state: state.current_survival_state,
+            reputation_score: state.reputation_score,
+          };
+        }
+      } catch {
+        /* ignore */
+      }
+    }
 
+    // Never 404 the client — return a safe default
     return {
-      purgatory_status: state.purgatory_status || false,
-      purgatory_entered_at: state.purgatory_entered_at,
-      redemption_progress: state.redemption_progress || 0,
-      redemption_requested: state.redemption_requested || false,
-      redemption_request_at: state.redemption_request_at,
-      purge_count: state.purge_count || 0,
-      survival_state: state.current_survival_state,
-      reputation_score: state.reputation_score,
+      purgatory_status: false,
+      purgatory_entered_at: null,
+      redemption_progress: 0,
+      redemption_requested: false,
+      redemption_request_at: null,
+      purge_count: 0,
+      survival_state: 'SAFE',
+      reputation_score: 100,
     };
   }
 
   static async calculateRedemptionProgress(userId: string): Promise<RedemptionProgressBreakdown> {
-    const supabaseClient = requireSupabase();
     const breakdown: RedemptionProgressBreakdown = {
       timeSurvived: 0,
       dailyLogin: 0,
@@ -56,50 +127,37 @@ export class PurgatoryEngine {
       total: 0,
     };
 
-    const [stateResult, profileResult] = await Promise.all([
-      supabaseClient
-        .from('user_survival_state')
-        .select('purgatory_entered_at, redemption_progress')
-        .eq('user_id', userId)
-        .single(),
-      supabaseClient
-        .from('profiles')
-        .select('login_streak, avatar_url, bio, email_verified')
-        .eq('id', userId)
-        .single(),
-    ]);
+    try {
+      const state = await this.ensureSurvivalRow(userId);
+      const profile = await Profile.findByPk(userId, {
+        attributes: ['id', 'avatar_url', 'bio'],
+      });
 
-    const state = stateResult.data;
-    const profile = profileResult.data;
+      if (state?.purgatory_entered_at) {
+        const daysSinceEntry = Math.floor(
+          (Date.now() - new Date(state.purgatory_entered_at).getTime()) / (1000 * 60 * 60 * 24)
+        );
+        breakdown.timeSurvived = Math.min(daysSinceEntry * 2, 20);
+      }
 
-    if (!state || !profile) return breakdown;
+      let profileScore = 0;
+      if ((profile as any)?.bio?.trim()) profileScore += 5;
+      if ((profile as any)?.avatar_url?.trim()) profileScore += 5;
+      breakdown.profileCompletion = profileScore;
 
-    if (state.purgatory_entered_at) {
-      const daysSinceEntry = Math.floor(
-        (Date.now() - new Date(state.purgatory_entered_at).getTime()) / (1000 * 60 * 60 * 24)
+      breakdown.total = Math.min(
+        breakdown.timeSurvived +
+          breakdown.dailyLogin +
+          breakdown.profileCompletion +
+          breakdown.emailVerified +
+          breakdown.spectating,
+        50
       );
-      breakdown.timeSurvived = Math.min(daysSinceEntry * 2, 20);
+      return breakdown;
+    } catch (err) {
+      console.warn('calculateRedemptionProgress failed:', err);
+      return breakdown;
     }
-
-    if (profile.login_streak && profile.login_streak > 0) {
-      breakdown.dailyLogin = Math.min(profile.login_streak * 3, 15);
-    }
-
-    let profileScore = 0;
-    if (profile.bio && profile.bio.trim().length > 0) profileScore += 5;
-    if (profile.avatar_url && profile.avatar_url.trim().length > 0) profileScore += 5;
-    breakdown.profileCompletion = profileScore;
-
-    if (profile.email_verified) {
-      breakdown.emailVerified = 20;
-    }
-
-    const total = breakdown.timeSurvived + breakdown.dailyLogin +
-      breakdown.profileCompletion + breakdown.emailVerified + breakdown.spectating;
-
-    breakdown.total = Math.min(total, 50);
-
-    return breakdown;
   }
 
   static async updateRedemptionProgress(userId: string): Promise<number> {

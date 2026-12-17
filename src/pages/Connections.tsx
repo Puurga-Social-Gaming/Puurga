@@ -192,9 +192,6 @@ const Connections: React.FC = () => {
   };
 
   const handleUnfriend = async (person: Person) => {
-    if (!window.confirm(t('connections.unfriendConfirm', `Remove ${person.name} from friends?`))) {
-      return;
-    }
     setBusyId(person.id);
     try {
       await api.delete(`/friends/${person.id}`);
@@ -252,7 +249,7 @@ const Connections: React.FC = () => {
             onClick={() => setTab(item.id)}
             className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
               tab === item.id
-                ? 'bg-accent text-black border-accent'
+                ? 'bg-foreground text-background border-accent'
                 : 'bg-card text-muted border-border hover:text-foreground hover:bg-card-hover hover:border-highlight'
             }`}
           >
@@ -328,7 +325,7 @@ const Connections: React.FC = () => {
                       type="button"
                       disabled={busyId === person.id}
                       onClick={() => handleAccept(person)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-accent text-black hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-foreground text-background hover:opacity-90 disabled:opacity-50 cursor-pointer"
                     >
                       {busyId === person.id ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                       {t('connections.accept', 'Accept')}
@@ -361,7 +358,7 @@ const Connections: React.FC = () => {
                     type="button"
                     disabled={busyId === person.id}
                     onClick={() => handleAdd(person)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-accent text-black hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs rounded-lg bg-foreground text-background hover:opacity-90 disabled:opacity-50 cursor-pointer"
                   >
                     {busyId === person.id ? <Loader2 size={12} className="animate-spin" /> : <UserPlus size={12} />}
                     {t('connections.add', 'Add')}

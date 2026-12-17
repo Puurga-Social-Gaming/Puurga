@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import Avatar from '../../components/Avatar';
 import ProfileLink from '../../components/Profile/ProfileLink';
+import CertifiedName from '../../components/Profile/CertifiedName';
 import MessageRingtoneSettings from '../../components/Messages/MessageRingtoneSettings';
 import { DEFAULT_IMAGES } from '../../constants/defaultImages';
 import { useNotifications } from '../../context/NotificationsContext';
@@ -28,8 +29,8 @@ const NOTIFICATION_ICONS: Partial<Record<NotificationType, React.ReactNode>> = {
   follow_accepted: <UserCheck size={14} className="text-green-500" />,
   share: <Share2 size={14} className="text-green-400" />,
   profile_visit: <Eye size={14} className="text-gray-400" />,
-  message: <MessageSquare size={14} className="text-purple-500" />,
-  group_message: <MessageSquare size={14} className="text-indigo-500" />,
+  message: <MessageSquare size={14} className="text-blue-500" />,
+  group_message: <MessageSquare size={14} className="text-blue-500" />,
   message_reaction: <Heart size={14} className="text-pink-400" />,
   missed_call: <Phone size={14} className="text-red-400" />,
   resume_game: <Gamepad2 size={14} className="text-green-400" />,
@@ -46,21 +47,21 @@ const NOTIFICATION_ICONS: Partial<Record<NotificationType, React.ReactNode>> = {
   redemption_contribution: <Award size={14} className="text-yellow-500" />,
   friend_ghosted: <Ghost size={14} className="text-gray-400" />,
   purge: <AlertTriangle size={14} className="text-red-500" />,
-  changelog: <Sparkles size={14} className="text-violet-400" />,
+  changelog: <Sparkles size={14} className="text-blue-400" />,
 };
 
 const CHANGELOG_KIND_ICONS: Record<string, React.ReactNode> = {
   added: <Sparkles size={14} className="text-green-400" />,
   fixed: <Wrench size={14} className="text-red-400" />,
   changed: <RefreshCw size={14} className="text-blue-400" />,
-  improved: <TrendingUp size={14} className="text-violet-400" />,
+  improved: <TrendingUp size={14} className="text-blue-400" />,
 };
 
 const CHANGELOG_KIND_COLORS: Record<string, string> = {
   added: 'bg-green-500/15 text-green-400',
   fixed: 'bg-red-500/15 text-red-400',
   changed: 'bg-blue-500/15 text-blue-400',
-  improved: 'bg-violet-500/15 text-violet-400',
+  improved: 'bg-blue-500/15 text-blue-400',
 };
 
 const NOTIFICATION_COLORS: Partial<Record<NotificationType, string>> = {
@@ -73,8 +74,8 @@ const NOTIFICATION_COLORS: Partial<Record<NotificationType, string>> = {
   follow_accepted: 'border-l-green-500',
   share: 'border-l-green-400',
   profile_visit: 'border-l-gray-400',
-  message: 'border-l-purple-500',
-  group_message: 'border-l-indigo-500',
+  message: 'border-l-blue-500',
+  group_message: 'border-l-blue-500',
   message_reaction: 'border-l-pink-400',
   missed_call: 'border-l-red-400',
   friend_request: 'border-l-blue-500',
@@ -83,7 +84,7 @@ const NOTIFICATION_COLORS: Partial<Record<NotificationType, string>> = {
   redemption_contribution: 'border-l-yellow-500',
   friend_ghosted: 'border-l-gray-400',
   purge: 'border-l-red-500',
-  changelog: 'border-l-violet-500',
+  changelog: 'border-l-blue-500',
 };
 
 function Phone(props: any) {
@@ -241,9 +242,12 @@ const Notifications: React.FC = () => {
               </ProfileLink>
               <div className="min-w-0">
                 <p className="text-[13px] text-foreground leading-snug">
-                  <ProfileLink username={fromUser.username} className="font-semibold hover:text-accent">
-                    {fromUser.name || t('notifications.someone')}
-                  </ProfileLink>
+                  <CertifiedName
+                    name={fromUser.name || t('notifications.someone')}
+                    username={fromUser.username}
+                    user={fromUser}
+                    nameClassName="font-semibold"
+                  />
                   {' '}
                   <span className="text-muted">{getNotificationText(notification.type)}</span>
                 </p>
@@ -289,11 +293,11 @@ const Notifications: React.FC = () => {
         <div
           key={notification.id}
           onClick={() => handleNotificationClick(notification)}
-          className="cursor-pointer rounded-xl border border-border/60 bg-card/50 p-3 sm:p-3.5 transition-colors hover:bg-card/80 border-l-[3px] border-l-violet-500"
+          className="cursor-pointer rounded-xl border border-border/60 bg-card/50 p-3 sm:p-3.5 transition-colors hover:bg-card/80 border-l-[3px] border-l-blue-500"
         >
           <div className="flex items-start gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-500/15">
-              <Sparkles size={15} className="text-violet-400" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-500/15">
+              <Sparkles size={15} className="text-blue-400" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -346,9 +350,12 @@ const Notifications: React.FC = () => {
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-[13px] text-foreground leading-snug">
-              <ProfileLink username={fromUser.username} className="font-semibold hover:text-accent">
-                {fromUser.name || t('notifications.someone')}
-              </ProfileLink>
+              <CertifiedName
+                name={fromUser.name || t('notifications.someone')}
+                username={fromUser.username}
+                user={fromUser}
+                nameClassName="font-semibold"
+              />
               {' '}
               <span className="text-muted">{getNotificationText(notification.type)}</span>
               <span className="inline-block ml-1.5 align-middle">{NOTIFICATION_ICONS[notification.type]}</span>
@@ -401,9 +408,7 @@ const Notifications: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm('Clear all notifications? This cannot be undone.')) {
-                      void clearAllNotifications();
-                    }
+                    void clearAllNotifications();
                   }}
                   className="inline-flex items-center justify-center rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/20"
                 >

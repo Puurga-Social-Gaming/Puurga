@@ -114,7 +114,7 @@ const MatchmakingPanel: React.FC = () => {
           </p>
           <button
             type="button"
-            className="mt-2 text-xs px-3 py-1.5 rounded-lg bg-accent text-black font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+            className="mt-2 text-xs px-3 py-1.5 rounded-lg bg-foreground text-background font-semibold cursor-pointer hover:opacity-90 transition-opacity"
             onClick={() => navigate('/puurga-games?play=judgment')}
           >
             Enter game
@@ -177,7 +177,7 @@ const MatchmakingPanel: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => joinTournament(t.id)}
-                    className="shrink-0 px-2 py-1 rounded-md bg-accent text-black font-medium cursor-pointer hover:opacity-90 transition-opacity"
+                    className="shrink-0 px-2 py-1 rounded-md bg-foreground text-background font-medium cursor-pointer hover:opacity-90 transition-opacity"
                   >
                     Join
                   </button>

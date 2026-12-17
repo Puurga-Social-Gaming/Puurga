@@ -35,7 +35,24 @@ interface TokenClaims {
   sub?: string;
   email?: string;
   exp?: number;
+  purpose?: string;
   user_metadata?: Record<string, string | undefined>;
+}
+
+/** JWT purpose=email_verify may only hit these paths (OTP flow). */
+const EMAIL_VERIFY_ALLOWED_PATHS = new Set([
+  '/api/auth/verify-email',
+  '/api/auth/resend-verification',
+]);
+
+function isEmailVerifyAllowedPath(req: Request): boolean {
+  const raw = `${req.baseUrl || ''}${req.path || ''}` || req.originalUrl || '';
+  const path = raw.split('?')[0].replace(/\/+$/, '') || '/';
+  if (EMAIL_VERIFY_ALLOWED_PATHS.has(path)) return true;
+  return (
+    path.endsWith('/auth/verify-email') ||
+    path.endsWith('/auth/resend-verification')
+  );
 }
 
 interface CachedAuth {
@@ -45,6 +62,17 @@ interface CachedAuth {
 
 const AUTH_CACHE_TTL_MS = 60_000;
 const authCache = new Map<string, CachedAuth>();
+
+/** Drop cached auth rows for a user (call after profile/security updates). */
+export function invalidateAuthCacheForUser(userId: string) {
+  for (const [token, cached] of authCache.entries()) {
+    if (cached.user?.id === userId) authCache.delete(token);
+  }
+}
+
+export function invalidateAuthCacheToken(token?: string | null) {
+  if (token) authCache.delete(token.replace(/^Bearer\s+/i, ''));
+}
 
 function isPlaceholderName(name?: string | null): boolean {
   if (!name?.trim()) return true;
@@ -89,13 +117,6 @@ function isTransientAuthError(error: unknown): boolean {
     status === 503 ||
     status === 504
   );
-}
-
-function decodeSupabaseToken(token: string): TokenClaims | null {
-  const decoded = jwt.decode(token) as TokenClaims | null;
-  if (!decoded?.sub) return null;
-  if (decoded.exp && decoded.exp * 1000 < Date.now()) return null;
-  return decoded;
 }
 
 function tryVerifyLocally(token: string): TokenClaims | null {
@@ -297,15 +318,21 @@ export const supabaseAuth = async (req: Request, res: Response, next: NextFuncti
         return next();
       }
 
-      // Supabase unavailable or not configured — try decoded token as last resort
-      claims = decodeSupabaseToken(token);
-      if (claims?.sub) {
-        console.warn('supabaseAuth: using decoded JWT fallback (Supabase unavailable)');
-      } else if (error && isTransientAuthError(error)) {
+      // Never accept unsigned/forged JWTs. If Supabase is down and local verify failed, reject.
+      if (error && isTransientAuthError(error)) {
         return res.status(503).json({ message: 'Auth service temporarily unavailable' });
-      } else {
-        return res.status(401).json({ message: 'Invalid token' });
       }
+      return res.status(401).json({ message: 'Invalid token' });
+    }
+
+    // Restrict OTP / pending-verification JWTs to verify + resend only
+    if (claims.purpose === 'email_verify' && !isEmailVerifyAllowedPath(req)) {
+      return res.status(403).json({
+        message:
+          'Cette adresse e-mail nécessite une confirmation avant l’activation du compte.',
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+        requiresVerification: true,
+      });
     }
 
     const authUser = await buildAuthUser(
@@ -313,30 +340,15 @@ export const supabaseAuth = async (req: Request, res: Response, next: NextFuncti
       claims.email ?? '',
       claims.user_metadata ?? {}
     );
-    authCache.set(token, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+    if (claims.purpose !== 'email_verify') {
+      authCache.set(token, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+    }
     (req as AuthRequest).user = authUser;
     next();
   } catch (error: any) {
-    // Last resort: valid non-expired JWT structure
-    const token = req.headers.authorization?.replace('Bearer ', '');
-    const claims = token ? decodeSupabaseToken(token) : null;
-    if (claims?.sub && isTransientAuthError(error)) {
-      try {
-        const authUser = await buildAuthUser(
-          claims.sub,
-          claims.email ?? '',
-          claims.user_metadata ?? {}
-        );
-        authCache.set(token!, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
-        (req as AuthRequest).user = authUser;
-        return next();
-      } catch {
-        // fall through
-      }
-      console.warn('supabaseAuth: transient auth error with JWT fallback failed');
+    if (isTransientAuthError(error)) {
       return res.status(503).json({ message: 'Auth service temporarily unavailable' });
     }
-
     console.error('Auth error:', error);
     res.status(401).json({ message: 'Invalid token' });
   }

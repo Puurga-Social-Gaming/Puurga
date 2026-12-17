@@ -106,7 +106,7 @@ function buildChallengeGoals(stats: {
   ];
 }
 const RANK_CONFIG: Record<string, { bg: string; text: string; border: string }> = {
-  'Elite Survivor': { bg: 'bg-purple-500/20', text: 'text-purple-400', border: 'border-purple-500/40' },
+  'Elite Survivor': { bg: 'bg-blue-500/20', text: 'text-blue-400', border: 'border-blue-500/40' },
   'Veteran': { bg: 'bg-blue-500/20', text: 'text-blue-400', border: 'border-blue-500/40' },
   'Survivor': { bg: 'bg-green-500/20', text: 'text-green-400', border: 'border-green-500/40' },
   'Novice': { bg: 'bg-gray-500/20', text: 'text-gray-400', border: 'border-gray-500/40' },
@@ -586,7 +586,7 @@ const PuurgaDashboard: React.FC = () => {
 
       {/* Key stats — uniform grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatTile label="Level" value={user?.level || 1} valueClass="text-purple-400" />
+        <StatTile label="Level" value={user?.level || 1} valueClass="text-blue-400" />
         <StatTile label="Total Points" value={Math.round(displayCredits)} />
         <StatTile label="Purge Streak" value={userStats.purgeStreak} valueClass="text-orange-400" />
         <StatTile label="Purges Given" value={userStats.totalPurgesGiven} valueClass="text-red-400" />
@@ -841,7 +841,7 @@ const PuurgaDashboard: React.FC = () => {
                 { icon: <Trophy className="w-5 h-5 text-accent" />, value: gameStats.gamesPlayed, label: 'Games Played', color: 'text-accent' },
                 { icon: <Award className="w-5 h-5 text-yellow-500" />, value: gameStats.highScore.toLocaleString(), label: 'High Score', color: 'text-yellow-500' },
                 { icon: <Zap className="w-5 h-5 text-blue-400" />, value: gameStats.totalScore.toLocaleString(), label: 'Total Score', color: 'text-blue-400' },
-                { icon: <RefreshCw className="w-5 h-5 text-purple-400" />, value: gameStats.averageScore.toFixed(1), label: 'Avg Score', color: 'text-purple-400' },
+                { icon: <RefreshCw className="w-5 h-5 text-blue-400" />, value: gameStats.averageScore.toFixed(1), label: 'Avg Score', color: 'text-blue-400' },
               ].map((stat, i) => (
                 <div key={i} className="bg-background/60 rounded-xl p-4 flex flex-col items-center gap-2 text-center">
                   <div className="w-9 h-9 rounded-lg bg-background flex items-center justify-center">
@@ -1029,7 +1029,7 @@ const PuurgaDashboard: React.FC = () => {
                     </div>
                     <button
                       onClick={() => handleRedeemFriend(friend.userId, friend.name)}
-                      className="flex items-center gap-1.5 px-3 py-2 bg-accent hover:bg-accent-hover text-black text-xs rounded-lg transition-all duration-200 font-semibold hover:scale-105 active:scale-95 cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-2 bg-foreground hover:opacity-90 text-background text-xs rounded-lg transition-all duration-200 font-semibold hover:scale-105 active:scale-95 cursor-pointer"
                     >
                       <Heart className="w-3 h-3" />
                       Redeem
@@ -1194,7 +1194,7 @@ const PuurgaDashboard: React.FC = () => {
 
                 <button
                   onClick={() => setShowRedemptionModal(false)}
-                  className="w-full py-3 bg-accent hover:opacity-90 text-black rounded-xl font-bold transition-all hover:scale-[1.02] active:scale-95"
+                  className="w-full py-3 bg-foreground hover:opacity-90 text-background rounded-xl font-bold transition-all hover:scale-[1.02] active:scale-95"
                 >
                   Confirm & Access Account
                 </button>

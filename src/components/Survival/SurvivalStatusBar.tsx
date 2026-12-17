@@ -51,7 +51,7 @@ const SurvivalStatusBar: React.FC = () => {
     if (survivalState.threat_level <= 40) return 'bg-yellow-500';
     if (survivalState.threat_level <= 60) return 'bg-orange-500';
     if (survivalState.threat_level <= 80) return 'bg-red-500';
-    return 'bg-purple-500';
+    return 'bg-blue-500';
   };
 
   return (

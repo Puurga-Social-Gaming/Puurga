@@ -4,6 +4,7 @@ import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import SupabaseImage from '../ui/SupabaseImage';
 import SupabaseVideo from '../ui/SupabaseVideo';
 import { isVideoUrl } from '../../utils/mediaUrls';
+import { classifyMediaShape, type MediaShape } from '../../constants/mediaLayout';
 
 interface PostMediaGalleryProps {
   media: string[];
@@ -30,39 +31,45 @@ const MediaTile: React.FC<{
   className = '',
   imgClassName = 'w-full h-full object-cover',
   fill = true,
-  playingVideoId,
+  playingVideoId: _playingVideoId,
   onVideoClick,
   onOpen,
   overlay,
 }) => {
+  void _playingVideoId;
   const video = isVideoUrl(url);
   const frameClass = fill ? 'absolute inset-0' : 'relative block w-full';
 
   return (
-    <div className={`relative overflow-hidden bg-background/50 ${className}`}>
+    <div className={`relative overflow-hidden bg-black/90 ${className}`}>
       {video ? (
-        <div
-          className={`${frameClass} cursor-pointer`}
-          onClick={() => onOpen(index)}
-          onDoubleClick={() => onVideoClick(url)}
-        >
+        <div className={`${frameClass} min-h-[160px]`}>
+          {/* Feed: video visible + autoplays muted — no fake play icon */}
           <SupabaseVideo
             src={url}
-            controls={playingVideoId === url}
-            muted={playingVideoId !== url}
+            controls
+            muted
             playsInline
-            autoPlay={playingVideoId === url}
-            className={imgClassName}
+            autoPlay
+            loop
+            className={`${imgClassName} min-h-[160px]`}
+            onClick={(e) => {
+              // Keep native controls usable; open lightbox only via double-tap
+              e.stopPropagation();
+            }}
           />
-          {playingVideoId !== url && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="w-9 h-9 bg-black/50 rounded-full flex items-center justify-center backdrop-blur-sm">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="white">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              </div>
-            </div>
-          )}
+          {/* Invisible double-tap target for fullscreen (does not cover controls bar) */}
+          <button
+            type="button"
+            className="absolute inset-x-0 top-0 h-[70%] z-[1] bg-transparent border-0 p-0"
+            aria-label="Open video"
+            onDoubleClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onVideoClick(url);
+              onOpen(index);
+            }}
+          />
         </div>
       ) : (
         <button
@@ -215,13 +222,18 @@ export const PostMediaViewer: React.FC<{
               onClick={onClose}
             >
               {isVideoUrl(url) ? (
-                <div onClick={(e) => e.stopPropagation()} className="max-w-full max-h-full">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full h-full max-w-full max-h-full flex items-center justify-center px-1"
+                >
                   <SupabaseVideo
                     src={url}
                     controls
-                    muted={false}
+                    muted
+                    autoPlay
+                    loop
                     playsInline
-                    className="max-w-full max-h-full rounded-lg"
+                    className="w-full h-auto max-h-[calc(100vh-8rem)] rounded-lg object-contain"
                   />
                 </div>
               ) : (
@@ -278,6 +290,9 @@ export const PostMediaViewer: React.FC<{
   );
 };
 
+const gridShell =
+  'mt-2.5 w-full max-w-[1200px] aspect-video grid gap-0.5 overflow-hidden rounded-2xl border border-border/40 bg-background/40';
+
 const GridFour: React.FC<{
   media: string[];
   extraCount?: number;
@@ -288,7 +303,7 @@ const GridFour: React.FC<{
   const visible = media.slice(0, 4);
 
   return (
-    <div className="mt-2.5 w-full grid grid-cols-2 gap-0.5 overflow-hidden rounded-lg">
+    <div className={`${gridShell} grid-cols-2 grid-rows-2`}>
       {visible.map((url, index) => {
         const isLast = index === 3;
         const showPlus = isLast && extraCount > 0;
@@ -298,7 +313,7 @@ const GridFour: React.FC<{
             key={`${url}-${index}`}
             url={url}
             index={index}
-            className="relative w-full aspect-square"
+            className="relative w-full h-full min-h-0"
             playingVideoId={playingVideoId}
             onVideoClick={onVideoClick}
             onOpen={showPlus ? () => onOpen(4) : onOpen}
@@ -326,9 +341,95 @@ const GridFour: React.FC<{
   );
 };
 
+/** Single image/video framed like X (16:9 / 1:1 / 4:5 / 9:16). */
+const SingleMediaFrame: React.FC<{
+  url: string;
+  playingVideoId: string | null;
+  onVideoClick: (url: string) => void;
+  onOpen: (index: number) => void;
+}> = ({ url, playingVideoId, onVideoClick, onOpen }) => {
+  const video = isVideoUrl(url);
+  const [shape, setShape] = useState<MediaShape>(
+    video ? 'video-landscape' : 'landscape'
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (video) {
+      const el = document.createElement('video');
+      el.preload = 'metadata';
+      el.onloadedmetadata = () => {
+        if (cancelled) return;
+        setShape(
+          classifyMediaShape(el.videoWidth || 1280, el.videoHeight || 720, true)
+        );
+      };
+      el.onerror = () => {
+        if (!cancelled) setShape('video-landscape');
+      };
+      // Remote URL — no revoke needed for http(s)
+      el.src = url;
+      return () => {
+        cancelled = true;
+        el.removeAttribute('src');
+        el.load();
+      };
+    }
+
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      setShape(
+        classifyMediaShape(img.naturalWidth || 1200, img.naturalHeight || 675, false)
+      );
+    };
+    img.onerror = () => {
+      if (!cancelled) setShape('landscape');
+    };
+    img.src = url;
+    return () => {
+      cancelled = true;
+    };
+  }, [url, video]);
+
+  // X-like max width, but never crop: show full image / letterbox video
+  const frameByShape: Record<MediaShape, string> = {
+    landscape: 'w-full max-w-[1200px]',
+    square: 'w-full max-w-[1080px]',
+    portrait: 'w-full max-w-[520px] mx-auto',
+    'video-landscape': 'w-full max-w-[1280px] aspect-video bg-black/80',
+    'video-portrait': 'w-full max-w-[480px] mx-auto aspect-[9/16] bg-black/80',
+  };
+
+  const isVideoShape =
+    shape === 'video-landscape' || shape === 'video-portrait';
+
+  return (
+    <div
+      className={`mt-2.5 overflow-hidden rounded-2xl border border-border/40 bg-background/40 ${frameByShape[shape]}`}
+    >
+      <MediaTile
+        url={url}
+        index={0}
+        fill={isVideoShape}
+        className={isVideoShape ? 'relative w-full h-full' : 'relative w-full'}
+        imgClassName={
+          isVideoShape
+            ? 'w-full h-full object-contain'
+            : 'w-full h-auto max-h-[min(80vh,900px)] object-contain'
+        }
+        playingVideoId={playingVideoId}
+        onVideoClick={onVideoClick}
+        onOpen={onOpen}
+      />
+    </div>
+  );
+};
+
 /**
- * Social-standard post media:
- * 1–4 grids; 5+ shows +N; any click opens fullscreen swipe viewer
+ * X / Twitter–aligned post media:
+ * single: 16:9 / 1:1 / 4:5 / 9:16; multi: 16:9 grid, max 1200px
  */
 const PostMediaGallery: React.FC<PostMediaGalleryProps> = ({
   media,
@@ -346,26 +447,22 @@ const PostMediaGallery: React.FC<PostMediaGalleryProps> = ({
   return (
     <>
       {count === 1 && (
-        <div className="mt-2.5 w-full overflow-hidden rounded-lg">
-          <MediaTile
-            url={media[0]}
-            index={0}
-            fill={false}
-            className="relative w-full"
-            imgClassName="w-full h-auto max-h-[32rem] object-contain"
-            {...tileProps}
-          />
-        </div>
+        <SingleMediaFrame
+          url={media[0]}
+          playingVideoId={playingVideoId}
+          onVideoClick={onVideoClick}
+          onOpen={openAt}
+        />
       )}
 
       {count === 2 && (
-        <div className="mt-2.5 w-full grid grid-cols-2 gap-0.5 overflow-hidden rounded-lg">
+        <div className={`${gridShell} grid-cols-2`}>
           {media.map((url, index) => (
             <MediaTile
               key={`${url}-${index}`}
               url={url}
               index={index}
-              className="relative w-full aspect-square"
+              className="relative w-full h-full min-h-0"
               {...tileProps}
             />
           ))}
@@ -373,7 +470,7 @@ const PostMediaGallery: React.FC<PostMediaGalleryProps> = ({
       )}
 
       {count === 3 && (
-        <div className="mt-2.5 w-full aspect-square grid grid-cols-2 grid-rows-2 gap-0.5 overflow-hidden rounded-lg">
+        <div className={`${gridShell} grid-cols-2 grid-rows-2`}>
           <MediaTile url={media[0]} index={0} className="relative row-span-2 min-h-0" {...tileProps} />
           <MediaTile url={media[1]} index={1} className="relative min-h-0" {...tileProps} />
           <MediaTile url={media[2]} index={2} className="relative min-h-0" {...tileProps} />

@@ -120,7 +120,7 @@ const MessageRingtoneSettings: React.FC<MessageRingtoneSettingsProps> = ({
                     >
                       <span
                         className={`w-[18px] h-[18px] rounded-full border flex items-center justify-center shrink-0 ${
-                          selected ? 'border-accent bg-accent text-black' : 'border-border'
+                          selected ? 'border-accent bg-foreground text-background' : 'border-border'
                         }`}
                       >
                         {selected && <Check size={11} strokeWidth={3} />}

@@ -38,6 +38,10 @@ export interface Notification {
     name: string;
     username: string;
     avatar: string;
+    certification_slug?: string | null;
+    certificationSlug?: string | null;
+    logo_certified?: boolean;
+    logoCertified?: boolean;
   };
   data?: NotificationData;
 }

@@ -12,23 +12,28 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { deleteUserAccount } from '../services/accountDeletionService';
+import {
+  evaluateIdentity,
+  logIdentityDecision,
+} from '../services/identityValidation';
+import {
+  createEmailVerification,
+  verifyEmailCode,
+} from '../services/emailVerificationService';
 
 const router = express.Router();
 
 // Register
 router.post('/register', async (req, res) => {
   try {
-    const { full_name, email, password, username } = req.body;
+    const { password } = req.body;
+    const full_name = String(req.body?.full_name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const username = String(req.body?.username || '').trim().toLowerCase();
 
     // Validate input
-    if (!full_name?.trim() || !email?.trim() || !password || !username?.trim()) {
+    if (!full_name || !email || !password || !username) {
       return res.status(400).json({ message: 'All fields are required' });
-    }
-
-    // Validate email format
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return res.status(400).json({ message: 'Invalid email format' });
     }
 
     // Validate password - only check minimum length, allow all special characters
@@ -38,19 +43,50 @@ router.post('/register', async (req, res) => {
       });
     }
 
+    const decision = await evaluateIdentity({
+      fullName: full_name,
+      username,
+      email,
+      checkEmailDns: true,
+    });
+
+    await logIdentityDecision({
+      action: 'register',
+      ip: req.ip,
+      decision,
+      payload: {
+        username,
+        emailDomain: email.split('@')[1],
+      },
+    });
+
+    if (!decision.accepted) {
+      return res.status(400).json({
+        message: decision.message,
+        code: 'IDENTITY_REJECTED',
+        level: decision.level,
+        suggestion: decision.emailSuggestion || undefined,
+        fields: decision.fields.map((f) => ({
+          field: f.field,
+          level: f.level,
+          message: f.message,
+        })),
+      });
+    }
+
     // Check if email or username already exists
     const existingUser = await User.findOne({
       where: {
         [require('sequelize').Op.or]: [
-          { email: email.trim().toLowerCase() },
-          { username: username.trim().toLowerCase() }
+          { email },
+          { username }
         ]
       }
     });
 
     if (existingUser) {
       return res.status(400).json({
-        message: existingUser.email === email.trim().toLowerCase() ? 'Email already exists' : 'Username already exists'
+        message: existingUser.email === email ? 'Email already exists' : 'Username already exists'
       });
     }
 
@@ -60,13 +96,15 @@ router.post('/register', async (req, res) => {
 
     // Generate user ID
     const userId = uuidv4();
+    const needsVerify = decision.requiresVerification;
+    const identityStatus = needsVerify ? 'pending' : 'accept';
 
     // Create user
     const user = await User.create({
       id: userId,
-      name: full_name.trim(),
-      username: username.trim().toLowerCase(),
-      email: email.trim().toLowerCase(),
+      name: full_name,
+      username,
+      email,
       password: hashedPassword,
       role: 'user',
       is_private: false,
@@ -84,9 +122,9 @@ router.post('/register', async (req, res) => {
     if (!existingProfile) {
       await Profile.create({
         id: userId,
-        full_name: full_name.trim(),
-        username: username.trim().toLowerCase(),
-        email: email.trim().toLowerCase(),
+        full_name,
+        username,
+        email,
         role: 'user',
         is_private: false,
         hide_from_suggestions: false,
@@ -95,10 +133,37 @@ router.post('/register', async (req, res) => {
         show_online_status: true,
         comment_privacy: 'everyone',
         story_privacy: 'everyone',
-        is_blocked: false
-      });
+        is_blocked: false,
+        email_verified: !needsVerify,
+        identity_status: identityStatus,
+      } as any);
     }
 
+    if (needsVerify) {
+      const otp = await createEmailVerification(userId, email);
+      const pendingToken = jwt.sign(
+        { sub: user.id, email: user.email, purpose: 'email_verify' },
+        process.env.JWT_SECRET || 'default-secret',
+        { expiresIn: '1h' }
+      );
+      return res.status(201).json({
+        message:
+          'Cette adresse e-mail nécessite une confirmation avant l’activation du compte.',
+        requiresVerification: true,
+        level: 'verify',
+        verificationToken: pendingToken,
+        expiresAt: otp.expiresAt,
+        debugCode: otp.code,
+        suggestion: decision.emailSuggestion || undefined,
+        user: {
+          id: user.id,
+          full_name: user.name,
+          email: user.email,
+          username: user.username,
+          email_verified: false,
+        },
+      });
+    }
 
     // Send welcome notification
     await NotificationService.welcome(userId);
@@ -113,11 +178,13 @@ router.post('/register', async (req, res) => {
     res.status(201).json({
       message: 'User registered successfully',
       token,
+      level: 'accept',
       user: {
         id: user.id,
         full_name: user.name,
         email: user.email,
-        username: user.username
+        username: user.username,
+        email_verified: true,
       }
     });
   } catch (error) {
@@ -126,6 +193,63 @@ router.post('/register', async (req, res) => {
       message: 'Error during registration',
       details: error instanceof Error ? error.message : 'Unknown error'
     });
+  }
+});
+
+/**
+ * POST /api/auth/verify-email
+ * body: { code } + Authorization Bearer (verificationToken or full JWT)
+ */
+router.post('/verify-email', auth, async (req: any, res) => {
+  try {
+    const code = String(req.body?.code || '').trim();
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ message: 'Code à 6 chiffres requis' });
+    }
+    const result = await verifyEmailCode(req.user.id, code);
+    if (!result.ok) {
+      return res.status(400).json({ message: result.error });
+    }
+
+    await NotificationService.welcome(req.user.id).catch(() => null);
+
+    const token = jwt.sign(
+      { sub: req.user.id, email: result.email },
+      process.env.JWT_SECRET || 'default-secret',
+      { expiresIn: '24h' }
+    );
+
+    res.json({
+      message: 'Adresse e-mail confirmée — compte activé',
+      token,
+      email_verified: true,
+    });
+  } catch (error) {
+    console.error('verify-email', error);
+    res.status(500).json({ message: 'Échec de la vérification' });
+  }
+});
+
+/**
+ * POST /api/auth/resend-verification
+ */
+router.post('/resend-verification', auth, async (req: any, res) => {
+  try {
+    const profile = await Profile.findByPk(req.user.id);
+    if (!profile) return res.status(404).json({ message: 'Profile not found' });
+    if ((profile as any).email_verified) {
+      return res.json({ message: 'Adresse déjà vérifiée', email_verified: true });
+    }
+    const email = (profile as any).email || req.user.email;
+    const otp = await createEmailVerification(req.user.id, email);
+    res.json({
+      message: 'Nouveau code envoyé',
+      expiresAt: otp.expiresAt,
+      debugCode: otp.code,
+    });
+  } catch (error) {
+    console.error('resend-verification', error);
+    res.status(500).json({ message: 'Impossible de renvoyer le code' });
   }
 });
 
@@ -156,6 +280,29 @@ router.post('/login', async (req, res) => {
 
     // Get profile
     const profile = await Profile.findByPk(user.id);
+
+    if (user.is_blocked || (profile as any)?.is_blocked) {
+      return res.status(403).json({
+        message: 'This account has been blocked. Contact support if you believe this is an error.',
+        code: 'ACCOUNT_BLOCKED',
+      });
+    }
+
+    // Pending identity / email verification — allow verify token only
+    if (profile && (profile as any).email_verified === false) {
+      const pendingToken = jwt.sign(
+        { sub: user.id, email: user.email, purpose: 'email_verify' },
+        process.env.JWT_SECRET || 'default-secret',
+        { expiresIn: '1h' }
+      );
+      return res.status(403).json({
+        message:
+          'Cette adresse e-mail nécessite une confirmation avant l’activation du compte.',
+        requiresVerification: true,
+        verificationToken: pendingToken,
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+      });
+    }
 
     // Generate JWT token
     const token = jwt.sign(

@@ -316,7 +316,7 @@ const PurgasTab: React.FC = () => {
                   <button
                     onClick={() => handleRedeemFriend(friend.userId, friend.name)}
                     disabled={redeeming === friend.userId}
-                    className="bg-accent hover:opacity-90 text-black text-xs px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm font-medium"
+                    className="bg-foreground hover:opacity-90 text-background text-xs px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1 shadow-sm font-medium"
                   >
                     {redeeming === friend.userId ? <Loader2 className="w-3 h-3 animate-spin" /> : <Heart className="w-3 h-3" />}
                     Redeem

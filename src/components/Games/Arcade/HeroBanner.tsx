@@ -11,7 +11,8 @@ interface HeroBannerProps {
   onPlay: (game: GameEntry) => void;
 }
 
-const CYBER_RUNNER_VIDEO = 'https://vhvxfnxtyrgiydztsonz.supabase.co/storage/v1/object/public/Gamevids/Cyberrunner.mp4';
+/** Prefer a local public video when present; otherwise stay on image/gradient (no broken CDN). */
+const LOCAL_CYBER_RUNNER = '/videos/games/cyberrunner.mp4';
 
 const HeroBanner: React.FC<HeroBannerProps> = ({
   featuredGame,
@@ -24,23 +25,38 @@ const HeroBanner: React.FC<HeroBannerProps> = ({
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [isHovering, setIsHovering] = useState(false);
+  const [videoOk, setVideoOk] = useState(false);
 
   const displayGame = featuredGame || lastPlayedGame;
   const isWazaledo = displayGame?.id === 'wazaledo';
 
   useEffect(() => {
-    if (bgVideoRef.current && isWazaledo) {
+    let cancelled = false;
+    // Probe local asset once — never hit dead Supabase CDN
+    fetch(LOCAL_CYBER_RUNNER, { method: 'HEAD' })
+      .then((r) => {
+        if (!cancelled) setVideoOk(r.ok);
+      })
+      .catch(() => {
+        if (!cancelled) setVideoOk(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bgVideoRef.current && isWazaledo && videoOk) {
       bgVideoRef.current.playbackRate = 0.7;
     }
-  }, [isWazaledo]);
+  }, [isWazaledo, videoOk]);
 
-  // Desktop: hover to play/stop preview
   const handleMouseEnter = useCallback(() => {
     setIsHovering(true);
-    if (previewVideoRef.current) {
+    if (previewVideoRef.current && videoOk) {
       previewVideoRef.current.play().catch(() => {});
     }
-  }, []);
+  }, [videoOk]);
 
   const handleMouseLeave = useCallback(() => {
     setIsHovering(false);
@@ -50,9 +66,8 @@ const HeroBanner: React.FC<HeroBannerProps> = ({
     }
   }, []);
 
-  // Mobile: IntersectionObserver to play/stop preview when visible
   useEffect(() => {
-    if (isHovering) return; // Desktop hover takes priority
+    if (isHovering || !videoOk) return;
     const video = previewVideoRef.current;
     const container = containerRef.current;
     if (!video || !container) return;
@@ -71,11 +86,11 @@ const HeroBanner: React.FC<HeroBannerProps> = ({
 
     observer.observe(container);
     return () => observer.disconnect();
-  }, [isHovering]);
+  }, [isHovering, videoOk]);
 
   if (!displayGame) return null;
 
-  const showPreviewVideo = isWazaledo && isHovering;
+  const showPreviewVideo = isWazaledo && isHovering && videoOk;
 
   return (
     <section
@@ -84,16 +99,17 @@ const HeroBanner: React.FC<HeroBannerProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      {/* Dynamic blur background */}
+      {/* Dynamic blur background — image/gradient first; local video only if available */}
       <div className="absolute inset-0">
-        {isWazaledo ? (
+        {isWazaledo && videoOk ? (
           <video
             ref={bgVideoRef}
-            src={CYBER_RUNNER_VIDEO}
+            src={LOCAL_CYBER_RUNNER}
             autoPlay
             loop
             muted
             playsInline
+            onError={() => setVideoOk(false)}
             className={`absolute inset-0 w-full h-full object-cover scale-110 blur-[2px] transition-opacity duration-500 ${showPreviewVideo ? 'opacity-30' : 'opacity-70'}`}
           />
         ) : (
@@ -106,18 +122,17 @@ const HeroBanner: React.FC<HeroBannerProps> = ({
         <div className="absolute inset-0 bg-gradient-to-b from-background/30 via-background/40 to-background/70" />
       </div>
 
-      {/* Hover preview video overlay (desktop: hover, mobile: in viewport) */}
-      {isWazaledo && (
+      {isWazaledo && videoOk && (
         <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-500 ${showPreviewVideo ? 'opacity-100' : 'opacity-0'}`}>
           <video
             ref={previewVideoRef}
-            src={CYBER_RUNNER_VIDEO}
+            src={LOCAL_CYBER_RUNNER}
             muted
             playsInline
             loop
+            onError={() => setVideoOk(false)}
             className="w-full h-full object-cover"
           />
-          {/* Vignette overlay on top of preview */}
           <div className="absolute inset-0 bg-gradient-to-b from-background/20 via-transparent to-background/60 pointer-events-none" />
         </div>
       )}

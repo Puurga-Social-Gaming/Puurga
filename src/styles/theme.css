@@ -1,36 +1,37 @@
 /* Theme tokens and color scheme */
 :root {
-  /* Brand accent - Darker Silver Gray for better contrast */
-  --accent: 107 114 128;
-  /* #6B7280 - Darker Gray for more contrast */
-  --accent-hover: 71 85 105;
-  /* #475569 - Even darker on hover */
-  --accent-light: 229 231 235;
-  /* Light Gray tint */
+  /* Brand accent — blue that pairs with black & white */
+  --accent: 37 99 235;
+  /* #2563EB */
+  --accent-hover: 29 78 216;
+  /* #1D4ED8 */
+  --accent-light: 219 234 254;
+  /* #DBEAFE */
+  --accent-rgb: 37, 99, 235;
 
-  /* Highlight colors - Enhanced silver accents for depth */
-  --highlight: 148 163 184;
-  /* #94A3B8 - Darker Slate-400 for contrast */
-  --highlight-hover: 100 116 139;
-  /* #64748B - Slate-500 for better contrast */
-  --highlight-light: 241 245 249;
-  /* #F1F5F9 - Slate-100 */
+  /* Highlight colors */
+  --highlight: 59 130 246;
+  /* #3B82F6 */
+  --highlight-hover: 37 99 235;
+  /* #2563EB */
+  --highlight-light: 239 246 255;
+  /* #EFF6FF */
 
-  /* Light mode colors - Enhanced with darker grays for better contrast */
+  /* Light mode — high contrast for icons/text */
   --bg: 241 245 249;
-  /* #f1f5f9 - Darker gray background for better contrast */
-  --bg-secondary: 229 231 235;
-  /* #e5e7eb - Even darker for contrast */
+  /* #F1F5F9 */
+  --bg-secondary: 226 232 240;
+  /* #E2E8F0 */
 
   --fg: 15 23 42;
-  /* #0f172a - Deep black/navy for primary text */
-  --fg-secondary: 71 85 105;
-  /* #475569 - Slate grey for secondary text */
+  /* #0F172A */
+  --fg-secondary: 51 65 85;
+  /* #334155 */
 
   --muted: 71 85 105;
-  /* #475569 - Darker muted grey for better contrast */
+  /* #475569 — icon strokes readable on white */
   --muted-light: 100 116 139;
-  /* #64748b - Darker light muted */
+  /* #64748B */
 
   /* Floating Cards */
   --card: 255 255 255;
@@ -134,12 +135,14 @@
   --scrollbar-thumb: #333333;
   --scrollbar-thumb-hover: #444444;
 
-  /* Off-White accent colors */
-  --accent: 245 245 245;
-  /* #f5f5f5 */
-  --accent-hover: 255 255 255;
-  /* #ffffff */
-  --accent-light: 255 255 255 / 0.1;
+  /* Blue accent on dark (pairs with black/white) */
+  --accent: 96 165 250;
+  /* #60A5FA */
+  --accent-hover: 147 197 253;
+  /* #93C5FD */
+  --accent-light: 59 130 246 / 0.15;
+  /* blue-500 @ 15% */
+  --accent-rgb: 96, 165, 250;
   /* White tint */
 }
 
@@ -383,28 +386,29 @@ h1, h2, h3, h4, h5, h6 {
   text-shadow: none;
 }
 
+/* Primary CTA — black/white for clear contrast (blue reserved for accents) */
 .btn-accent {
-  background: linear-gradient(135deg, #6B7280 0%, #4B5563 100%);
-  color: white;
+  background: rgb(var(--fg));
+  color: rgb(var(--bg));
   border: none;
   border-radius: var(--radius-button, 0.875rem);
   box-shadow: none;
-  transition: background 0.2s ease, opacity 0.2s ease;
+  transition: opacity 0.2s ease;
   font-weight: 600;
 }
 
 .btn-accent:hover {
-  background: linear-gradient(135deg, #4B5563 0%, #374151 100%);
-  color: white;
+  background: rgb(var(--fg));
+  color: rgb(var(--bg));
   transform: none;
   box-shadow: none;
-  opacity: 0.95;
+  opacity: 0.9;
 }
 
 .btn-accent:active {
   transform: none;
   box-shadow: none;
-  opacity: 0.9;
+  opacity: 0.85;
 }
 
 /* Nav item active state (Light Mode) - Silver highlight */
@@ -442,20 +446,21 @@ h1, h2, h3, h4, h5, h6 {
     0 8px 30px rgba(0, 0, 0, 0.6);
 }
 
-/* White accent button with glow */
+/* Dark: white button on black — clear, no washed-out light blue */
 .dark .btn-accent {
-  background: linear-gradient(135deg, #f5f5f5 0%, #e5e5e5 100%);
-  color: #111111;
+  background: #ffffff;
+  color: #0a0a0a;
   border: none;
-  box-shadow: 0 4px 15px rgba(245, 245, 245, 0.2);
-  transition: all 0.2s ease;
+  box-shadow: none;
+  transition: opacity 0.2s ease;
 }
 
 .dark .btn-accent:hover {
-  background: linear-gradient(135deg, #ffffff 0%, #f5f5f5 100%);
-  color: #111111;
-  box-shadow: 0 6px 20px rgba(245, 245, 245, 0.3);
-  transform: translateY(-1px);
+  background: #f5f5f5;
+  color: #0a0a0a;
+  box-shadow: none;
+  transform: none;
+  opacity: 0.95;
 }
 
 /* Subtle divider for dark mode */
@@ -496,15 +501,15 @@ h1, h2, h3, h4, h5, h6 {
   border-right: 1px solid rgba(255, 255, 255, 0.03);
 }
 
-/* Nav item active state */
+/* Nav item active state — blue accent */
 .dark .nav-active {
-  background: rgba(245, 245, 245, 0.1);
-  border-left-color: #f5f5f5;
-  color: #f5f5f5;
+  background: rgba(59, 130, 246, 0.12);
+  border-left-color: #60A5FA;
+  color: #ffffff;
 }
 
 .dark .nav-active:hover {
-  background: rgba(245, 245, 245, 0.15);
+  background: rgba(59, 130, 246, 0.18);
   color: #ffffff;
 }
 

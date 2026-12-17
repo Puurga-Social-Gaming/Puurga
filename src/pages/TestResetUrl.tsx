@@ -115,7 +115,7 @@ const TestResetUrl: React.FC = () => {
                         <button
                             onClick={testPasswordReset}
                             disabled={loading || !email}
-                            className="w-full px-4 py-3 rounded-lg bg-accent text-black font-semibold hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-theme-button hover:shadow-lg"
+                            className="w-full px-4 py-3 rounded-lg bg-foreground text-background font-semibold hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-theme-button hover:shadow-lg"
                         >
                             {loading ? 'Sending...' : 'Send Test Password Reset'}
                         </button>
@@ -133,8 +133,8 @@ const TestResetUrl: React.FC = () => {
                     </div>
 
                     {/* Console Instructions */}
-                    <div className="mt-6 bg-purple-500/10 border border-purple-500/20 rounded-lg p-4">
-                        <h3 className="font-semibold text-purple-400 mb-2">📋 Check Console:</h3>
+                    <div className="mt-6 bg-blue-500/10 border border-blue-500/20 rounded-lg p-4">
+                        <h3 className="font-semibold text-blue-400 mb-2">📋 Check Console:</h3>
                         <p className="text-sm text-muted">
                             Open Developer Tools (F12) → Console tab to see detailed logs when you click the button above.
                         </p>

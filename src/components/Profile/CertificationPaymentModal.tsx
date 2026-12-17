@@ -134,7 +134,7 @@ const CertificationPaymentModal: React.FC<CertificationPaymentModalProps> = ({
               onClick={() => setMethod('mobile_money')}
               className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-colors ${
                 method === 'mobile_money'
-                  ? 'bg-accent text-black'
+                  ? 'bg-foreground text-background'
                   : 'text-muted hover:text-foreground'
               }`}
             >
@@ -146,7 +146,7 @@ const CertificationPaymentModal: React.FC<CertificationPaymentModalProps> = ({
               onClick={() => setMethod('visa')}
               className={`flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-bold transition-colors ${
                 method === 'visa'
-                  ? 'bg-accent text-black'
+                  ? 'bg-foreground text-background'
                   : 'text-muted hover:text-foreground'
               }`}
             >

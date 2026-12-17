@@ -1,5 +1,7 @@
 ﻿import express from 'express';
-import { requireSupabase, requireSupabaseAdmin } from '../config/supabase';
+import { Op, QueryTypes } from 'sequelize';
+import bcrypt from 'bcrypt';
+import { v4 as uuidv4 } from 'uuid';
 import { supabaseAuth } from '../middleware/supabaseAuth';
 import { superAdminAuth } from '../middleware/superAdminAuth';
 import { logSuperAdminAction } from '../utils/auditLogger';
@@ -15,8 +17,19 @@ import {
   loadCertificationPricing,
   upsertCertificationPricing,
 } from '../services/certificationPricing';
+import { listGrantedCertifiedUsers } from '../services/certificationRequests';
 import { RDC_MOBILE_MONEY_NETWORKS } from '../constants/paymentMethods';
 import { ChangelogService } from '../services/changelogService';
+import { Profile, User } from '../models';
+import sequelize from '../config/database';
+import { assertSafeSqlIdentifier, SAFE_COUNT_TABLES } from '../utils/sqlSafe';
+import {
+  evaluateIdentity,
+  logIdentityDecision,
+} from '../services/identityValidation';
+import { createEmailVerification } from '../services/emailVerificationService';
+import { deleteUserAccount } from '../services/accountDeletionService';
+import { invalidateAuthCacheForUser } from '../middleware/supabaseAuth';
 
 const router = express.Router();
 
@@ -36,8 +49,6 @@ router.get('/certifications', (_req, res) => {
  * GET /api/admin/certification-pricing
  */
 router.get('/certification-pricing', async (_req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const pricing = await loadCertificationPricing();
     const types = CERTIFICATION_TYPES.map((t) => {
@@ -63,8 +74,6 @@ router.get('/certification-pricing', async (_req: any, res) => {
  * body: { pricing: [{ slug, price_points, price_cdf, price_usd, enabled }] }
  */
 router.put('/certification-pricing', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const rows = Array.isArray(req.body?.pricing) ? req.body.pricing : null;
     if (!rows?.length) {
@@ -103,8 +112,6 @@ router.put('/certification-pricing', async (req: any, res) => {
  * Pending / filtered certification requests queue.
  */
 router.get('/certification-requests', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const status = (req.query.status as string) || undefined;
     const requests = await listCertificationRequests(status);
@@ -132,8 +139,6 @@ router.get('/certification-requests', async (req: any, res) => {
  * body: { action: 'approve' | 'reject', admin_note? }
  */
 router.post('/certification-requests/:id/review', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id } = req.params;
     const action = String(req.body?.action || '').trim();
@@ -181,84 +186,101 @@ router.post('/certification-requests/:id/review', async (req: any, res) => {
  * Returns paginated list of users with stats.
  */
 router.get('/users', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
-    const { 
-      page = 1, 
-      limit = 10, 
-      search = '', 
+    const {
+      page = 1,
+      limit = 10,
+      search = '',
       status = 'all',
       role = 'all',
       startDate,
       endDate,
       minPosts,
       minPurges,
-      sortBy = 'created_at', 
-      sortOrder = 'desc' 
+      sortBy = 'created_at',
+      sortOrder = 'desc',
     } = req.query;
 
-    const from = (Number(page) - 1) * Number(limit);
-    const to = from + Number(limit) - 1;
+    const pageNum = Math.max(1, Number(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, Number(limit) || 10));
+    const offset = (pageNum - 1) * limitNum;
 
-    let query = supabaseClient
-      .from('profiles')
-      .select('*', { count: 'exact' });
+    const { Op } = await import('sequelize');
+    const where: any = {};
+    const andClauses: any[] = [];
 
-    // Search by multiple fields
-    // ... (rest of search logic)
     if (search) {
-      const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(search);
+      const isUUID =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          String(search)
+        );
       if (isUUID) {
-        query = query.eq('id', search);
+        where.id = search;
       } else {
-        query = query.or(`username.ilike.%${search}%,full_name.ilike.%${search}%,email.ilike.%${search}%`);
+        andClauses.push({
+          [Op.or]: [
+            { username: { [Op.iLike]: `%${search}%` } },
+            { full_name: { [Op.iLike]: `%${search}%` } },
+            { email: { [Op.iLike]: `%${search}%` } },
+          ],
+        });
       }
     }
 
-    // Filter by status (ghosted/active/blocked)
-    if (status === 'ghosted') {
-      query = query.eq('is_ghost', true);
-    } else if (status === 'active') {
-      query = query.eq('is_ghost', false).eq('is_blocked', false);
-    } else if (status === 'blocked') {
-      query = query.eq('is_blocked', true);
+    if (status === 'ghosted') where.is_ghost = true;
+    else if (status === 'active') {
+      where.is_ghost = false;
+      where.is_blocked = false;
+    } else if (status === 'blocked') where.is_blocked = true;
+    else if (status === 'certified') {
+      andClauses.push({
+        [Op.or]: [
+          { logo_certified: true },
+          {
+            certification_slug: {
+              [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }, { [Op.ne]: 'none' }],
+            },
+          },
+        ],
+      });
     }
 
-    // Filter by Role
-    if (role && role !== 'all') {
-      query = query.eq('role', role);
-    }
+    if (andClauses.length) where[Op.and] = andClauses;
 
-    // Filter by Date Range
-    if (startDate) {
-      query = query.gte('created_at', startDate);
+    if (role && role !== 'all') where.role = role;
+    if (startDate || endDate) {
+      where.created_at = {};
+      if (startDate) where.created_at[Op.gte] = startDate;
+      if (endDate) where.created_at[Op.lte] = endDate;
     }
-    if (endDate) {
-      query = query.lte('created_at', endDate);
-    }
+    if (minPosts) where.posts_count = { [Op.gte]: Number(minPosts) };
+    if (minPurges) where.purges_count = { [Op.gte]: Number(minPurges) };
 
-    // Filter by Activity (New cached columns!)
-    if (minPosts) {
-      query = query.gte('posts_count', Number(minPosts));
-    }
-    if (minPurges) {
-      query = query.gte('purges_count', Number(minPurges));
-    }
+    const allowedSort = new Set([
+      'created_at',
+      'updated_at',
+      'username',
+      'full_name',
+      'posts_count',
+      'purge_count',
+      'purga_points',
+      'credits',
+    ]);
+    const orderCol = allowedSort.has(String(sortBy)) ? String(sortBy) : 'created_at';
+    const orderDir = String(sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-    // Sort
-    query = query.order(sortBy, { ascending: sortOrder === 'asc' });
-
-    // Paginate
-    const { data: users, count, error } = await query.range(from, to);
-
-    if (error) throw error;
+    const { rows, count } = await Profile.findAndCountAll({
+      where,
+      order: [[orderCol, orderDir]],
+      limit: limitNum,
+      offset,
+    });
 
     res.json({
-      users: users || [],
+      users: rows.map((u: any) => u.toJSON()),
       total: count,
-      page: Number(page),
-      limit: Number(limit)
+      page: pageNum,
+      limit: limitNum,
     });
   } catch (error: any) {
     console.error('Error fetching users:', error);
@@ -271,8 +293,6 @@ router.get('/users', async (req: any, res) => {
  * Securely updates password for target user.
  */
 router.post('/users/:id/reset-password', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id } = req.params;
     const { password } = req.body;
@@ -281,27 +301,21 @@ router.post('/users/:id/reset-password', async (req: any, res) => {
       return res.status(400).json({ error: 'Password must be at least 6 characters' });
     }
 
-    const { data: userData, error: fetchError } = await supabaseAdminClient.auth.admin.getUserById(id);
-    if (fetchError || !userData?.user) {
-      console.error('User not found in auth:', fetchError);
-      return res.status(404).json({ error: 'User not found in authentication system. The user may have been created outside of the normal auth flow.' });
+    const user = await User.findByPk(id);
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
     }
 
-    const { error: updateError } = await supabaseAdminClient.auth.admin.updateUserById(id, {
-      password: password
-    });
-
-    if (updateError) {
-      console.error('Password update error:', updateError);
-      throw updateError;
-    }
+    const hashed = await bcrypt.hash(password, 10);
+    await user.update({ password: hashed });
+    invalidateAuthCacheForUser(id);
 
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'RESET_PASSWORD',
       targetId: id,
       targetType: 'user',
-      details: { message: 'Password reset by Super Admin' },
+      details: { message: 'Password reset by Super Admin (Postgres)' },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
@@ -318,12 +332,13 @@ router.post('/users/:id/reset-password', async (req: any, res) => {
  * Creates a new user account directly via Admin API.
  */
 router.post('/users', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
-    const { email, password, full_name, username, role = 'user' } = req.body;
+    const { password, role = 'user', force_identity_accept } = req.body;
+    const full_name = String(req.body?.full_name || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const username = String(req.body?.username || '').trim().toLowerCase();
 
-    if (!email?.trim() || !password || !full_name?.trim() || !username?.trim()) {
+    if (!email || !password || !full_name || !username) {
       return res.status(400).json({ error: 'All fields are required' });
     }
 
@@ -331,14 +346,11 @@ router.post('/users', async (req: any, res) => {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email.trim())) {
-      return res.status(400).json({ error: 'Invalid email format' });
-    }
-
-    const usernameRegex = /^[a-z0-9_]{3,20}$/;
-    if (!usernameRegex.test(username.trim())) {
-      return res.status(400).json({ error: 'Username must be 3-20 characters, lowercase letters, numbers, and underscores only' });
+    const usernameRegex = /^[a-z0-9._]{4,30}$/;
+    if (!usernameRegex.test(username)) {
+      return res.status(400).json({
+        error: 'Username must be 4-30 characters, lowercase letters, numbers, dots and underscores only',
+      });
     }
 
     const validRoles = ['user', 'admin', 'super_admin', 'moderator', 'business'];
@@ -346,44 +358,49 @@ router.post('/users', async (req: any, res) => {
       return res.status(400).json({ error: 'Invalid role' });
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    const normalizedUsername = username.trim().toLowerCase();
+    const decision = await evaluateIdentity({
+      fullName: full_name,
+      username,
+      email,
+      checkEmailDns: true,
+    });
+    await logIdentityDecision({
+      action: 'admin_create_user',
+      userId: req.user?.id,
+      ip: req.ip,
+      decision,
+      payload: { username, emailDomain: email.split('@')[1], force: Boolean(force_identity_accept) },
+    });
 
-    const { data: existing } = await supabaseClient
-      .from('profiles')
-      .select('id')
-      .or(`username.eq.${normalizedEmail},email.eq.${normalizedEmail}`)
-      .limit(1);
+    if (!decision.accepted) {
+      return res.status(400).json({
+        error: decision.message,
+        code: 'IDENTITY_REJECTED',
+        level: decision.level,
+        suggestion: decision.emailSuggestion || undefined,
+      });
+    }
 
-    if (existing && existing.length > 0) {
+    const forceAccept = Boolean(force_identity_accept);
+    const needsVerify = decision.requiresVerification && !forceAccept;
+
+    const existing = await Profile.findOne({
+      where: { [Op.or]: [{ username }, { email }] },
+    });
+    if (existing) {
       return res.status(409).json({ error: 'Username or email already exists' });
     }
 
-    const { data: authData, error: authError } = await supabaseAdminClient.auth.admin.createUser({
-      email: normalizedEmail,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: full_name.trim(), username: normalizedUsername }
-    });
+    const userId = uuidv4();
+    const hashedPassword = await bcrypt.hash(password, 10);
 
-    if (authError) {
-      if (authError.message.includes('already been registered')) {
-        return res.status(409).json({ error: 'Email already registered' });
-      }
-      console.error('Auth creation error:', authError);
-      throw authError;
-    }
-
-    if (!authData.user) {
-      return res.status(500).json({ error: 'Failed to create auth user' });
-    }
-
-    const userPayload = {
-      id: authData.user.id,
-      email: normalizedEmail,
-      full_name: full_name.trim(),
-      username: normalizedUsername,
-      role: role,
+    await User.create({
+      id: userId,
+      name: full_name,
+      username,
+      email,
+      password: hashedPassword,
+      role,
       is_private: false,
       hide_from_suggestions: false,
       message_requests: 'everyone',
@@ -391,34 +408,66 @@ router.post('/users', async (req: any, res) => {
       show_online_status: true,
       comment_privacy: 'everyone',
       story_privacy: 'everyone',
-      is_blocked: false
-    };
+      is_blocked: false,
+    } as any);
 
-    // Use upsert because the database trigger may have already created a profile row
-    const { error: profileError } = await supabaseClient
-      .from('profiles')
-      .upsert(userPayload, { 
-        onConflict: 'id',
-        ignoreDuplicates: false 
-      });
+    await Profile.create({
+      id: userId,
+      email,
+      full_name,
+      username,
+      role,
+      is_private: false,
+      hide_from_suggestions: false,
+      message_requests: 'everyone',
+      show_read_receipts: true,
+      show_online_status: true,
+      comment_privacy: 'everyone',
+      story_privacy: 'everyone',
+      is_blocked: false,
+      email_verified: !needsVerify,
+      identity_status: needsVerify ? 'pending' : 'accept',
+    } as any);
 
-    if (profileError) {
-      console.error('Profile upsert error:', profileError);
-      // Don't delete auth user - the profile might have been created by a trigger
-      return res.status(500).json({ error: 'Failed to update user profile: ' + profileError.message });
+    let otpMeta: { expiresAt?: string } = {};
+    if (needsVerify) {
+      const otp = await createEmailVerification(userId, email);
+      otpMeta = { expiresAt: otp.expiresAt };
     }
 
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'CREATE_USER',
-      targetId: authData.user.id,
+      targetId: userId,
       targetType: 'user',
-      details: { email: normalizedEmail, username: normalizedUsername, role },
+      details: {
+        email,
+        username,
+        role,
+        identity_level: decision.level,
+        force_identity_accept: forceAccept,
+        needs_verification: needsVerify,
+      },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
 
-    res.json({ success: true, message: 'User created successfully', user: { id: authData.user.id, email: userPayload.email, username: userPayload.username, role: userPayload.role } });
+    res.json({
+      success: true,
+      message: needsVerify
+        ? 'User created — email verification required'
+        : 'User created successfully',
+      requiresVerification: needsVerify,
+      ...otpMeta,
+      user: {
+        id: userId,
+        email,
+        username,
+        role,
+        email_verified: !needsVerify,
+        identity_status: needsVerify ? 'pending' : 'accept',
+      },
+    });
   } catch (error: any) {
     console.error('Error creating user:', error);
     res.status(500).json({ error: error.message || 'Failed to create user' });
@@ -430,8 +479,6 @@ router.post('/users', async (req: any, res) => {
  * Update user info (status, role, profile data).
  */
 router.put('/users/:id', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     console.log('🔧 PUT /users/:id called');
     console.log('🔧 Params:', req.params);
@@ -439,31 +486,108 @@ router.put('/users/:id', async (req: any, res) => {
     console.log('🔧 User:', req.user);
     
     const { id } = req.params;
-    const { email, username, full_name, role, is_ghost, is_blocked, bio, certification_slug, logo_certified } = req.body;
+    const {
+      role,
+      is_ghost,
+      is_blocked,
+      bio,
+      certification_slug,
+      logo_certified,
+      force_identity_accept,
+    } = req.body;
+
+    const full_name =
+      req.body.full_name !== undefined ? String(req.body.full_name).trim() : undefined;
+    const username =
+      req.body.username !== undefined
+        ? String(req.body.username).trim().toLowerCase()
+        : undefined;
+    const email =
+      req.body.email !== undefined
+        ? String(req.body.email).trim().toLowerCase()
+        : undefined;
+
+    if (
+      (full_name !== undefined && full_name !== '') ||
+      (username !== undefined && username !== '') ||
+      (email !== undefined && email !== '')
+    ) {
+      const decision = await evaluateIdentity({
+        fullName: full_name || undefined,
+        username: username || undefined,
+        email: email || undefined,
+        checkEmailDns: Boolean(email),
+      });
+      await logIdentityDecision({
+        action: 'admin_update_user',
+        userId: id,
+        ip: req.ip,
+        decision,
+        payload: {
+          adminId: req.user?.id,
+          force: Boolean(force_identity_accept),
+          changed: {
+            fullName: full_name !== undefined,
+            username: username !== undefined,
+            email: email !== undefined,
+          },
+        },
+      });
+      if (!decision.accepted) {
+        return res.status(400).json({
+          error: decision.message,
+          code: 'IDENTITY_REJECTED',
+          level: decision.level,
+          suggestion: decision.emailSuggestion || undefined,
+        });
+      }
+      if (decision.requiresVerification && !force_identity_accept) {
+        // Name/username orange: refuse unless admin forces accept
+        const nameField = decision.fields.find(
+          (f) =>
+            (f.field === 'full_name' || f.field === 'username') && f.level === 'verify'
+        );
+        if (nameField && !email) {
+          return res.status(400).json({
+            error:
+              nameField.message ||
+              'Identité inhabituelle — utilisez force_identity_accept pour forcer.',
+            code: 'IDENTITY_VERIFY',
+            level: 'verify',
+          });
+        }
+      }
+    }
 
     const updateData: any = {};
     let authUpdateNeeded = false;
-    const authUpdateData: any = {};
+    let emailNeedsOtp = false;
 
     if (email !== undefined) {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email.trim())) {
-        return res.status(400).json({ error: 'Invalid email format' });
-      }
-      updateData.email = email.trim().toLowerCase();
-      authUpdateData.email = email.trim().toLowerCase();
+      updateData.email = email;
       authUpdateNeeded = true;
+      if (!force_identity_accept) {
+        emailNeedsOtp = true;
+        updateData.email_verified = false;
+        updateData.identity_status = 'pending';
+      } else {
+        updateData.email_verified = true;
+        updateData.identity_status = 'accept';
+      }
     }
 
     if (username !== undefined) {
+      if (!/^[a-z0-9._]{4,30}$/.test(username)) {
+        return res.status(400).json({
+          error: 'Username must be 4-30 characters, lowercase letters, numbers, dots and underscores only',
+        });
+      }
       updateData.username = username;
-      authUpdateData.user_metadata = { ...authUpdateData.user_metadata, username: username };
       authUpdateNeeded = true;
     }
 
     if (full_name !== undefined) {
       updateData.full_name = full_name;
-      authUpdateData.user_metadata = { ...authUpdateData.user_metadata, full_name: full_name };
       authUpdateNeeded = true;
     }
 
@@ -495,54 +619,35 @@ router.put('/users/:id', async (req: any, res) => {
     if (logo_certified !== undefined) {
       updateData.logo_certified = Boolean(logo_certified);
     }
-    if (certification_slug !== undefined || logo_certified !== undefined) {
-      const granting =
-        (certification_slug && certification_slug !== 'none' && certification_slug !== '') ||
-        logo_certified === true;
-      if (granting) {
-        updateData.certified_at = new Date().toISOString();
-        updateData.certified_by = req.user?.id || null;
-      }
-      // If both cleared, clear audit fields
-      const nextSlug =
-        certification_slug === undefined
-          ? undefined
-          : certification_slug === null || certification_slug === '' || certification_slug === 'none'
-            ? null
-            : certification_slug;
-      const nextLogo = logo_certified === undefined ? undefined : Boolean(logo_certified);
-      // Only clear certified_at when explicitly removing all
-      if (nextSlug === null && nextLogo === false) {
-        updateData.certified_at = null;
-        updateData.certified_by = null;
-      }
-    }
+    // Note: certified_at / certified_by columns are not in local Postgres schema —
+    // grant via certification_slug + logo_certified only.
     
-    updateData.updated_at = new Date().toISOString();
+    updateData.updated_at = new Date();
 
-    // Update auth if needed
+    // Sync local users table (Postgres) — never Supabase Auth
     if (authUpdateNeeded) {
-      try {
-        const { data: authUser, error: fetchError } = await supabaseAdminClient.auth.admin.getUserById(id);
-        if (fetchError || !authUser?.user) {
-          console.warn('User not found in auth.users, skipping auth update:', id);
-        } else {
-          const { error: authError } = await supabaseAdminClient.auth.admin.updateUserById(id, authUpdateData);
-          if (authError) {
-            console.error('Error updating auth:', authError);
-            return res.status(500).json({ error: 'Failed to update authentication record: ' + authError.message });
-          }
-        }
-      } catch (e) {
-        console.warn('Could not update auth:', e);
+      const userPatch: Record<string, unknown> = {};
+      if (updateData.email !== undefined) userPatch.email = updateData.email;
+      if (updateData.username !== undefined) userPatch.username = updateData.username;
+      if (updateData.full_name !== undefined) userPatch.name = updateData.full_name;
+      if (updateData.role !== undefined) userPatch.role = updateData.role;
+      if (updateData.is_blocked !== undefined) userPatch.is_blocked = updateData.is_blocked;
+      if (Object.keys(userPatch).length) {
+        await User.update(userPatch as any, { where: { id } });
       }
     }
 
-    // Update profiles table
-    let { error: profileError } = await supabaseClient
-      .from('profiles')
-      .update(updateData)
-      .eq('id', id);
+    let profileError: any = null;
+    try {
+      const [count] = await Profile.update(updateData as any, { where: { id } });
+      if (!count) {
+        profileError = { message: 'Profile not found' };
+      }
+    } catch (e: any) {
+      profileError = e;
+    }
+
+    invalidateAuthCacheForUser(id);
 
     if (profileError && /certification_slug|logo_certified|certified_at|certified_by|42703/i.test(profileError.message || '')) {
       return res.status(503).json({
@@ -557,18 +662,34 @@ router.put('/users/:id', async (req: any, res) => {
       throw profileError;
     }
 
+    let otpMeta: { requiresVerification?: boolean; expiresAt?: string } = {};
+    if (emailNeedsOtp && email) {
+      const otp = await createEmailVerification(id, email);
+      otpMeta = { requiresVerification: true, expiresAt: otp.expiresAt };
+    }
+
     // Log the action
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'UPDATE_USER',
       targetId: id,
       targetType: 'user',
-      details: { updatedFields: Object.keys(updateData) },
+      details: {
+        updatedFields: Object.keys(updateData),
+        force_identity_accept: Boolean(force_identity_accept),
+        email_needs_otp: emailNeedsOtp,
+      },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
 
-    res.json({ success: true, message: 'User updated successfully' });
+    res.json({
+      success: true,
+      message: emailNeedsOtp
+        ? 'User updated — email verification required'
+        : 'User updated successfully',
+      ...otpMeta,
+    });
   } catch (error: any) {
     console.error('❌ Error updating user:', error);
     console.error('❌ Error stack:', error.stack);
@@ -587,21 +708,13 @@ router.put('/users/:id', async (req: any, res) => {
  * Send an official admin warning notification to a user.
  */
 router.post('/users/:id/warn', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id } = req.params;
     const message =
       (typeof req.body?.message === 'string' && req.body.message.trim()) ||
       'You have received an official warning from Puurga Super Admin. Please review the community guidelines.';
 
-    const { data: profile, error: profileError } = await supabaseClient
-      .from('profiles')
-      .select('id, username')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (profileError) throw profileError;
+    const profile = await Profile.findByPk(id, { attributes: ['id', 'username'] });
     if (!profile) {
       return res.status(404).json({ error: 'User not found' });
     }
@@ -635,28 +748,19 @@ router.post('/users/:id/warn', async (req: any, res) => {
  * Toggle is_blocked on a user profile.
  */
 router.put('/users/:id/toggle-block', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id } = req.params;
-    const { data: profile, error: fetchError } = await supabaseClient
-      .from('profiles')
-      .select('id, is_blocked, username')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (fetchError) throw fetchError;
+    const profile = await Profile.findByPk(id, {
+      attributes: ['id', 'is_blocked', 'username'],
+    });
     if (!profile) {
       return res.status(404).json({ error: 'User not found' });
     }
 
     const nextBlocked = !Boolean(profile.is_blocked);
-    const { error: updateError } = await supabaseClient
-      .from('profiles')
-      .update({ is_blocked: nextBlocked, updated_at: new Date().toISOString() })
-      .eq('id', id);
-
-    if (updateError) throw updateError;
+    await profile.update({ is_blocked: nextBlocked, updated_at: new Date() } as any);
+    await User.update({ is_blocked: nextBlocked } as any, { where: { id } });
+    invalidateAuthCacheForUser(id);
 
     await logSuperAdminAction({
       superadminId: req.user.id,
@@ -680,32 +784,31 @@ router.put('/users/:id/toggle-block', async (req: any, res) => {
  * Updates multiple users at once.
  */
 router.post('/users/bulk-update', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { ids, updates } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'Valid user IDs array required' });
     }
 
-    const { is_ghost, role, is_blocked } = updates;
-    const finalUpdates: any = { updated_at: new Date().toISOString() };
+    const { is_ghost, role, is_blocked } = updates || {};
+    const finalUpdates: any = { updated_at: new Date() };
     
     if (is_ghost !== undefined) {
       finalUpdates.is_ghost = is_ghost;
-      finalUpdates.ghosted_at = is_ghost ? new Date().toISOString() : null;
+      finalUpdates.ghosted_at = is_ghost ? new Date() : null;
     }
     if (role !== undefined) finalUpdates.role = role;
     if (is_blocked !== undefined) finalUpdates.is_blocked = Boolean(is_blocked);
 
-    const { error } = await supabaseClient
-      .from('profiles')
-      .update(finalUpdates)
-      .in('id', ids);
+    await Profile.update(finalUpdates, { where: { id: { [Op.in]: ids } } });
+    const userPatch: any = {};
+    if (role !== undefined) userPatch.role = role;
+    if (is_blocked !== undefined) userPatch.is_blocked = Boolean(is_blocked);
+    if (Object.keys(userPatch).length) {
+      await User.update(userPatch, { where: { id: { [Op.in]: ids } } });
+    }
+    for (const uid of ids) invalidateAuthCacheForUser(String(uid));
 
-    if (error) throw error;
-
-    // Log the action
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'BULK_UPDATE_USERS',
@@ -728,36 +831,34 @@ router.post('/users/bulk-update', async (req: any, res) => {
  * Resets passwords for multiple users.
  */
 router.post('/users/bulk-reset-password', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { ids, password } = req.body;
     if (!Array.isArray(ids) || !password || password.length < 6) {
       return res.status(400).json({ error: 'Valid IDs and secure password required' });
     }
 
-    // Auth updates must be done one by one via admin client
-    const results = await Promise.all(
-      ids.map(id => supabaseAdminClient.auth.admin.updateUserById(id, { password }))
+    const hashed = await bcrypt.hash(password, 10);
+    const [successCount] = await User.update(
+      { password: hashed } as any,
+      { where: { id: { [Op.in]: ids } } }
     );
+    for (const uid of ids) invalidateAuthCacheForUser(String(uid));
+    const failureCount = Math.max(0, ids.length - Number(successCount || 0));
 
-    const failures = results.filter(r => r.error);
-    
-    // Log the action
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'BULK_RESET_PASSWORD',
       targetId: 'multiple',
       targetType: 'user',
-      details: { count: ids.length, successCount: ids.length - failures.length, failureCount: failures.length },
+      details: { count: ids.length, successCount, failureCount },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
 
     res.json({ 
-      success: failures.length === 0, 
-      message: `Reset passwords for ${ids.length - failures.length} users. ${failures.length} failed.`,
-      failures: failures.map(f => f.error?.message)
+      success: failureCount === 0, 
+      message: `Reset passwords for ${successCount} users. ${failureCount} failed.`,
+      failures: [],
     });
   } catch (error: any) {
     console.error('Bulk password reset error:', error);
@@ -770,35 +871,41 @@ router.post('/users/bulk-reset-password', async (req: any, res) => {
  * Permanently deletes multiple users.
  */
 router.post('/users/bulk-delete', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { ids } = req.body;
     if (!Array.isArray(ids) || ids.length === 0) {
       return res.status(400).json({ error: 'Valid user IDs array required' });
     }
 
-    // 1. Delete from Auth (sequentially or parallel)
-    await Promise.all(ids.map(id => supabaseAdminClient.auth.admin.deleteUser(id)));
+    const protectedRows = await Profile.findAll({
+      where: {
+        id: { [Op.in]: ids },
+        role: { [Op.in]: ['super_admin', 'superadmin'] },
+      },
+      attributes: ['id'],
+    });
+    if (protectedRows.length) {
+      return res.status(403).json({ error: 'Cannot delete superadmin accounts' });
+    }
 
-    // 2. Delete from profiles
-    await supabaseClient.from('profiles').delete().in('id', ids);
+    let deleted = 0;
+    for (const id of ids) {
+      await deleteUserAccount(String(id));
+      invalidateAuthCacheForUser(String(id));
+      deleted += 1;
+    }
 
-    // 3. Delete from users table
-    await supabaseClient.from('users').delete().in('id', ids);
-
-    // Log the action
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'BULK_DELETE_USERS',
       targetId: 'multiple',
       targetType: 'user',
-      details: { count: ids.length, userIds: ids },
+      details: { count: deleted, userIds: ids },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
 
-    res.json({ success: true, message: `Permanently deleted ${ids.length} users` });
+    res.json({ success: true, message: `Permanently deleted ${deleted} users` });
   } catch (error: any) {
     console.error('Bulk delete error:', error);
     res.status(500).json({ error: error.message || 'Bulk deletion failed' });
@@ -810,51 +917,32 @@ router.post('/users/bulk-delete', async (req: any, res) => {
  * Permanently deletes a user from the system.
  */
 router.delete('/users/:id', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const { id } = req.params;
 
-    // Check target user's role before deletion
-    const { data: targetUser, error: fetchError } = await supabaseClient
-      .from('profiles')
-      .select('role, full_name, username')
-      .eq('id', id)
-      .single();
-
-    if (fetchError && fetchError.code !== 'PGRST116') {
-      throw fetchError;
+    const targetUser = await Profile.findByPk(id, {
+      attributes: ['id', 'role', 'full_name', 'username'],
+    });
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found' });
     }
 
-    // Prevent deletion of superadmin accounts
-    if (targetUser && (targetUser.role === 'super_admin' || targetUser.role === 'superadmin')) {
+    if (targetUser.role === 'super_admin' || targetUser.role === 'superadmin') {
       return res.status(403).json({ 
         error: 'Cannot delete superadmin account',
         message: 'Superadmin accounts cannot be deleted for security reasons.'
       });
     }
 
-    // First delete from Auth metadata (this cascade deletes in most standard supabaseClient setups, but we do explicit to be safe)
-    const { error: authError } = await supabaseAdminClient.auth.admin.deleteUser(id);
-    if (authError) {
-       console.warn('Auth deletion failed or user missing in auth:', authError.message);
-       // We still proceed to clean up profiles and users tables
-    }
+    await deleteUserAccount(id);
+    invalidateAuthCacheForUser(id);
 
-    // Delete from profiles
-    const { error: profileError } = await supabaseClient.from('profiles').delete().eq('id', id);
-    if (profileError) throw profileError;
-
-    // Delete from users table if it exists
-    await supabaseClient.from('users').delete().eq('id', id);
-
-    // Log the action
     await logSuperAdminAction({
       superadminId: req.user.id,
       action: 'DELETE_USER',
       targetId: id,
       targetType: 'user',
-      details: { deletedUserId: id },
+      details: { deletedUserId: id, username: targetUser.username },
       ipAddress: req.ip,
       userAgent: req.get('user-agent')
     });
@@ -935,30 +1023,53 @@ router.delete('/changelog/:id', async (req: any, res) => {
 });
 
 /**
+ * GET /api/admin/certified-users
+ * Roster of users who already hold a certification badge.
+ */
+router.get('/certified-users', async (_req: any, res) => {
+  try {
+    const users = await listGrantedCertifiedUsers(200);
+    res.json({ users, total: users.length });
+  } catch (error: any) {
+    console.error('admin certified-users', error);
+    res.status(500).json({ error: error.message || 'Failed to load certified users' });
+  }
+});
+
+/**
  * GET /api/admin/logs
  * Returns recent audit logs for the Super Admin dashboard.
  */
 router.get('/logs', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
-    const { page = 1, limit = 50 } = req.query;
-    const from = (Number(page) - 1) * Number(limit);
-    const to = from + Number(limit) - 1;
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    const offset = (page - 1) * limit;
 
-    const { data: logs, count, error } = await supabaseClient
-      .from('superadmin_audit_logs')
-      .select('*, profiles:superadmin_id(username, full_name, avatar_url)', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .range(from, to);
-
-    if (error) throw error;
+    const [countRow] = await sequelize.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM superadmin_audit_logs`,
+      { type: QueryTypes.SELECT }
+    );
+    const logs = await sequelize.query(
+      `SELECT
+         l.*,
+         json_build_object(
+           'username', p.username,
+           'full_name', p.full_name,
+           'avatar_url', p.avatar_url
+         ) AS profiles
+       FROM superadmin_audit_logs l
+       LEFT JOIN profiles p ON p.id = l.superadmin_id
+       ORDER BY l.created_at DESC
+       LIMIT :limit OFFSET :offset`,
+      { replacements: { limit, offset }, type: QueryTypes.SELECT }
+    );
 
     res.json({
-      logs: logs || [],
-      total: count || 0,
-      page: Number(page),
-      limit: Number(limit)
+      logs,
+      total: Number(countRow?.count || 0),
+      page,
+      limit,
     });
   } catch (error: any) {
     console.error('Error fetching audit logs:', error);
@@ -971,26 +1082,37 @@ router.get('/logs', async (req: any, res) => {
  * Returns system error logs for the dashboard.
  */
 router.get('/error-logs', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
-    const { page = 1, limit = 50 } = req.query;
-    const from = (Number(page) - 1) * Number(limit);
-    const to = from + Number(limit) - 1;
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
+    const offset = (page - 1) * limit;
 
-    const { data: logs, count, error } = await supabaseClient
-      .from('system_error_logs')
-      .select('*, profiles:user_id(username)', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .range(from, to);
-
-    if (error) throw error;
+    const [countRow] = await sequelize.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM system_error_logs`,
+      { type: QueryTypes.SELECT }
+    );
+    const logs = await sequelize.query(
+      `SELECT
+         e.id,
+         e.level,
+         e.message,
+         COALESCE(e.stack_trace, '') AS stack,
+         COALESCE(e.route, '') AS path,
+         e.user_id,
+         e.created_at,
+         json_build_object('username', p.username) AS profiles
+       FROM system_error_logs e
+       LEFT JOIN profiles p ON p.id = e.user_id
+       ORDER BY e.created_at DESC
+       LIMIT :limit OFFSET :offset`,
+      { replacements: { limit, offset }, type: QueryTypes.SELECT }
+    );
 
     res.json({
-      logs: logs || [],
-      total: count || 0,
-      page: Number(page),
-      limit: Number(limit)
+      logs,
+      total: Number(countRow?.count || 0),
+      page,
+      limit,
     });
   } catch (error: any) {
     console.error('Error fetching system logs:', error);
@@ -1002,64 +1124,73 @@ router.get('/error-logs', async (req: any, res) => {
  * GET /api/admin/stats
  * Returns high-level system metrics.
  */
-router.get('/stats', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
+router.get('/stats', async (_req: any, res) => {
   try {
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-    
-    // Execute multiple counts in parallel for performance
-    const [
-      totalUsersResult,
-      activeUsersResult,
-      totalPostsResult,
-      totalPurgesResult,
-      newUsersTodayResult
-    ] = await Promise.all([
-      supabaseClient.from('profiles').select('*', { count: 'exact', head: true }),
-      supabaseClient.from('profiles').select('*', { count: 'exact', head: true }).eq('is_ghost', false),
-      supabaseClient.from('posts').select('*', { count: 'exact', head: true }),
-      supabaseClient.from('post_purges').select('*', { count: 'exact', head: true }),
-      supabaseClient.from('profiles').select('*', { count: 'exact', head: true }).gte('created_at', today)
-    ]);
-
-    // Check for errors
-    if (totalUsersResult.error) throw totalUsersResult.error;
-    if (activeUsersResult.error) throw activeUsersResult.error;
-    if (totalPostsResult.error) throw totalPostsResult.error;
-    if (totalPurgesResult.error) throw totalPurgesResult.error;
-    if (newUsersTodayResult.error) throw newUsersTodayResult.error;
-
-    // Fetch posts per day for the last 7 days for a chart
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayIso = today.toISOString();
     const sevenDaysAgo = new Date();
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    
-    const { data: recentPosts, error: postsError } = await supabaseClient
-      .from('posts')
-      .select('created_at')
-      .gte('created_at', sevenDaysAgo.toISOString());
 
-    if (postsError) throw postsError;
+    const soft = async (sql: string, replacements: Record<string, unknown> = {}) => {
+      try {
+        const [row] = await sequelize.query<{ count: string }>(sql, {
+          replacements,
+          type: QueryTypes.SELECT,
+        });
+        return Number(row?.count || 0);
+      } catch {
+        return 0;
+      }
+    };
 
-    // Process recent posts into counts per day
-    const postsPerDay = new Array(7).fill(0).map((_, i) => {
-      const date = new Date();
-      date.setDate(date.getDate() - i);
-      const dateStr = date.toISOString().split('T')[0];
-      const count = (recentPosts || []).filter(p => p.created_at.startsWith(dateStr)).length;
-      return { date: dateStr, count };
-    }).reverse();
+    const [totalUsers, activeUsers, totalPosts, totalPurges, newUsersToday, certifiedUsers] =
+      await Promise.all([
+        soft(`SELECT COUNT(*)::text AS count FROM profiles`),
+        soft(`SELECT COUNT(*)::text AS count FROM profiles WHERE COALESCE(is_ghost, false) = false`),
+        soft(`SELECT COUNT(*)::text AS count FROM posts`),
+        soft(`SELECT COUNT(*)::text AS count FROM post_purges`),
+        soft(`SELECT COUNT(*)::text AS count FROM profiles WHERE created_at >= :today`, {
+          today: todayIso,
+        }),
+        soft(
+          `SELECT COUNT(*)::text AS count FROM profiles
+           WHERE logo_certified = TRUE
+              OR (certification_slug IS NOT NULL AND certification_slug NOT IN ('', 'none'))`
+        ),
+      ]);
+
+    let recentPosts: { created_at: string }[] = [];
+    try {
+      recentPosts = await sequelize.query<{ created_at: string }>(
+        `SELECT created_at FROM posts WHERE created_at >= :since`,
+        { replacements: { since: sevenDaysAgo.toISOString() }, type: QueryTypes.SELECT }
+      );
+    } catch {
+      recentPosts = [];
+    }
+
+    const postsPerDay = new Array(7)
+      .fill(0)
+      .map((_, i) => {
+        const date = new Date();
+        date.setDate(date.getDate() - i);
+        const dateStr = date.toISOString().split('T')[0];
+        const count = recentPosts.filter((p) => String(p.created_at).startsWith(dateStr)).length;
+        return { date: dateStr, count };
+      })
+      .reverse();
 
     res.json({
-      totalUsers: totalUsersResult.count || 0,
-      activeUsers: activeUsersResult.count || 0,
-      totalPosts: totalPostsResult.count || 0,
-      totalPurges: totalPurgesResult.count || 0,
-      newUsersToday: newUsersTodayResult.count || 0,
+      totalUsers,
+      activeUsers,
+      totalPosts,
+      totalPurges,
+      newUsersToday,
+      certifiedUsers,
       postsPerDay,
       health: 'healthy',
-      timestamp: new Date().toISOString()
+      timestamp: new Date().toISOString(),
     });
   } catch (error: any) {
     console.error('Error fetching admin stats:', error);
@@ -1067,15 +1198,19 @@ router.get('/stats', async (req: any, res) => {
   }
 });
 
-/** Soft count helper — returns 0 if table/column missing */
-async function softCount(table: string, filters?: (q: any) => any): Promise<number> {
+/** Soft count helper — returns 0 if table/column missing. Table must be allowlisted. */
+async function softCount(table: string, whereSql = ''): Promise<number> {
   try {
-    const supabaseClient = requireSupabase();
-    let q = supabaseClient.from(table).select('*', { count: 'exact', head: true });
-    if (filters) q = filters(q);
-    const { count, error } = await q;
-    if (error) return 0;
-    return count || 0;
+    const safeTable = assertSafeSqlIdentifier(table, SAFE_COUNT_TABLES, 'table');
+    // whereSql is only ever a hardcoded constant from this file — never user input
+    if (whereSql && /;|--|\/\*|\b(union|insert|update|delete|drop)\b/i.test(whereSql)) {
+      return 0;
+    }
+    const [row] = await sequelize.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM ${safeTable} ${whereSql}`,
+      { type: QueryTypes.SELECT }
+    );
+    return Number(row?.count || 0);
   } catch {
     return 0;
   }
@@ -1119,13 +1254,22 @@ function toSortedPie(map: Record<string, number>, limit = 12) {
     .slice(0, limit);
 }
 
+async function softSelect<T = any>(sql: string, replacements: Record<string, unknown> = {}): Promise<T[]> {
+  try {
+    return (await sequelize.query(sql, {
+      replacements,
+      type: QueryTypes.SELECT,
+    })) as T[];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * GET /api/admin/analytics?range=7d|30d|90d
- * Full platform analytics for Super Admin (dynamic, soft-fail missing tables).
+ * Full platform analytics for Super Admin (Postgres, soft-fail missing tables).
  */
 router.get('/analytics', async (req: any, res) => {
-    const supabaseClient = requireSupabase();
-    const supabaseAdminClient = requireSupabaseAdmin();
   try {
     const rangeParam = String(req.query.range || '30d');
     const days = rangeParam === '7d' ? 7 : rangeParam === '90d' ? 90 : 30;
@@ -1139,6 +1283,7 @@ router.get('/analytics', async (req: any, res) => {
       activeUsers,
       ghostUsers,
       premiumUsers,
+      certifiedUsers,
       totalPosts,
       totalComments,
       totalReactions,
@@ -1154,9 +1299,14 @@ router.get('/analytics', async (req: any, res) => {
       creditTx,
     ] = await Promise.all([
       softCount('profiles'),
-      softCount('profiles', (q) => q.eq('is_ghost', false)),
-      softCount('profiles', (q) => q.eq('is_ghost', true)),
-      softCount('profiles', (q) => q.eq('is_premium', true)),
+      softCount('profiles', 'WHERE COALESCE(is_ghost, false) = false'),
+      softCount('profiles', 'WHERE is_ghost = true'),
+      softCount('profiles', 'WHERE is_premium = true'),
+      softCount(
+        'profiles',
+        `WHERE logo_certified = TRUE
+            OR (certification_slug IS NOT NULL AND certification_slug NOT IN ('', 'none'))`
+      ),
       softCount('posts'),
       softCount('comments'),
       softCount('reactions'),
@@ -1172,23 +1322,21 @@ router.get('/analytics', async (req: any, res) => {
       softCount('credit_transactions'),
     ]);
 
-    // Profiles for demographics (paginate if large)
-    let profiles: any[] = [];
-    {
-      const { data, error } = await supabaseClient
-        .from('profiles')
-        .select('id, created_at, location, country, gender, language, relationship, role, is_ghost, is_premium, posts_count, username, full_name, avatar_url')
-        .limit(5000);
-      if (error) {
-        // Retry without optional demographic columns
-        const retry = await supabaseClient
-          .from('profiles')
-          .select('id, created_at, location, language, relationship, role, is_ghost, posts_count, username, full_name, avatar_url')
-          .limit(5000);
-        profiles = retry.data || [];
-      } else {
-        profiles = data || [];
-      }
+    let profiles = await softSelect(
+      `SELECT id, created_at, location, country, gender, language, relationship, role,
+              is_ghost, is_premium, posts_count, username, full_name, avatar_url
+       FROM profiles
+       ORDER BY created_at DESC
+       LIMIT 5000`
+    );
+    if (!profiles.length) {
+      profiles = await softSelect(
+        `SELECT id, created_at, location, language, relationship, role,
+                is_ghost, posts_count, username, full_name, avatar_url
+         FROM profiles
+         ORDER BY created_at DESC
+         LIMIT 5000`
+      );
     }
 
     const byCountry: Record<string, number> = {};
@@ -1204,41 +1352,44 @@ router.get('/analytics', async (req: any, res) => {
         (typeof p.location === 'string' && p.location.trim()) ||
         'Unknown';
       bump(byCountry, country);
-
-      const gender =
-        (typeof p.gender === 'string' && p.gender.trim()) || 'Not set';
-      bump(byGender, gender);
-
+      bump(byGender, (typeof p.gender === 'string' && p.gender.trim()) || 'Not set');
       bump(byLanguage, (p.language && String(p.language).trim()) || 'Unknown');
       bump(byRelationship, (p.relationship && String(p.relationship).trim()) || 'Not set');
       bump(byRole, (p.role && String(p.role).trim()) || 'user');
-
       const dk = dayKey(p.created_at);
       if (dk && dk >= sinceIso.slice(0, 10)) bump(usersByDay, dk);
     }
 
-    // Time-series raw rows
-    const [
-      postsRes,
-      commentsRes,
-      messagesRes,
-      purgesRes,
-      reactionsRes,
-      challengesRes,
-      sessionsRes,
-    ] = await Promise.all([
-      supabaseClient.from('posts').select('id, created_at, user_id').gte('created_at', sinceIso).limit(10000),
-      supabaseClient.from('comments').select('id, created_at, post_id').gte('created_at', sinceIso).limit(10000),
-      supabaseClient.from('messages').select('id, created_at').gte('created_at', sinceIso).limit(10000),
-      supabaseClient.from('post_purges').select('id, created_at, post_id').gte('created_at', sinceIso).limit(10000),
-      supabaseClient.from('reactions').select('id, created_at, post_id').gte('created_at', sinceIso).limit(10000),
-      supabaseClient.from('game_challenges').select('id, game_id, game_title, status, created_at, stake').limit(2000),
-      supabaseClient.from('game_sessions').select('id, game_id, status, created_at').limit(2000),
-    ]);
+    const [postsRows, commentsRows, messagesRows, purgesRows, reactionsRows, challengesRows, sessionsRows] =
+      await Promise.all([
+        softSelect(
+          `SELECT id, created_at, user_id FROM posts WHERE created_at >= :since LIMIT 10000`,
+          { since: sinceIso }
+        ),
+        softSelect(
+          `SELECT id, created_at, post_id FROM comments WHERE created_at >= :since LIMIT 10000`,
+          { since: sinceIso }
+        ),
+        softSelect(
+          `SELECT id, created_at FROM messages WHERE created_at >= :since LIMIT 10000`,
+          { since: sinceIso }
+        ),
+        softSelect(
+          `SELECT id, created_at, post_id FROM post_purges WHERE created_at >= :since LIMIT 10000`,
+          { since: sinceIso }
+        ),
+        softSelect(
+          `SELECT id, created_at, post_id FROM reactions WHERE created_at >= :since LIMIT 10000`,
+          { since: sinceIso }
+        ),
+        softSelect(
+          `SELECT id, game_id, game_title, status, created_at, stake FROM game_challenges LIMIT 2000`
+        ),
+        softSelect(`SELECT id, game_id, status, created_at FROM game_sessions LIMIT 2000`),
+      ]);
 
     const series = emptySeries(days);
     const seriesIndex = new Map(series.map((s, i) => [s.date, i]));
-
     const applySeries = (rows: any[] | null | undefined, field: keyof (typeof series)[0]) => {
       if (!Array.isArray(rows)) return;
       for (const row of rows) {
@@ -1249,17 +1400,13 @@ router.get('/analytics', async (req: any, res) => {
       }
     };
 
-    // Seed users from profiles map
-    for (const s of series) {
-      s.users = usersByDay[s.date] || 0;
-    }
-    applySeries(postsRes.data, 'posts');
-    applySeries(commentsRes.data, 'comments');
-    applySeries(messagesRes.data, 'messages');
-    applySeries(purgesRes.data, 'purges');
-    applySeries(reactionsRes.data, 'reactions');
+    for (const s of series) s.users = usersByDay[s.date] || 0;
+    applySeries(postsRows, 'posts');
+    applySeries(commentsRows, 'comments');
+    applySeries(messagesRows, 'messages');
+    applySeries(purgesRows, 'purges');
+    applySeries(reactionsRows, 'reactions');
 
-    // Top posters from profiles posts_count
     const topPosters = [...profiles]
       .sort((a, b) => (b.posts_count || 0) - (a.posts_count || 0))
       .slice(0, 8)
@@ -1271,18 +1418,17 @@ router.get('/analytics', async (req: any, res) => {
         posts_count: p.posts_count || 0,
       }));
 
-    // Comments / reactions per post (range)
     const commentsByPost: Record<string, number> = {};
     const reactionsByPost: Record<string, number> = {};
     const purgesByPost: Record<string, number> = {};
-    (commentsRes.data || []).forEach((c: any) => bump(commentsByPost, c.post_id));
-    (reactionsRes.data || []).forEach((r: any) => bump(reactionsByPost, r.post_id));
-    (purgesRes.data || []).forEach((p: any) => bump(purgesByPost, p.post_id));
+    commentsRows.forEach((c: any) => bump(commentsByPost, c.post_id));
+    reactionsRows.forEach((r: any) => bump(reactionsByPost, r.post_id));
+    purgesRows.forEach((p: any) => bump(purgesByPost, p.post_id));
 
-    const postsInRange = (postsRes.data || []).length;
-    const commentsInRange = (commentsRes.data || []).length;
-    const reactionsInRange = (reactionsRes.data || []).length;
-    const purgesInRange = (purgesRes.data || []).length;
+    const postsInRange = postsRows.length;
+    const commentsInRange = commentsRows.length;
+    const reactionsInRange = reactionsRows.length;
+    const purgesInRange = purgesRows.length;
 
     const engagement = {
       avgCommentsPerPost: postsInRange ? +(commentsInRange / postsInRange).toFixed(2) : 0,
@@ -1292,23 +1438,26 @@ router.get('/analytics', async (req: any, res) => {
       commentsInRange,
       reactionsInRange,
       purgesInRange,
-      mostCommentedPosts: toSortedPie(commentsByPost, 5).map((x) => ({ postId: x.name, comments: x.value })),
-      mostPurgedPosts: toSortedPie(purgesByPost, 5).map((x) => ({ postId: x.name, purges: x.value })),
+      mostCommentedPosts: toSortedPie(commentsByPost, 5).map((x) => ({
+        postId: x.name,
+        comments: x.value,
+      })),
+      mostPurgedPosts: toSortedPie(purgesByPost, 5).map((x) => ({
+        postId: x.name,
+        purges: x.value,
+      })),
     };
 
-    // Games breakdown
     const byGame: Record<string, number> = {};
     const challengeStatus: Record<string, number> = {};
-    for (const c of challengesRes.data || []) {
-      const label = c.game_title || c.game_id || 'Unknown game';
-      bump(byGame, label);
+    for (const c of challengesRows as any[]) {
+      bump(byGame, c.game_title || c.game_id || 'Unknown game');
       bump(challengeStatus, c.status || 'unknown');
     }
-    for (const s of sessionsRes.data || []) {
+    for (const s of sessionsRows as any[]) {
       bump(byGame, s.game_id || 'Unknown game');
     }
 
-    // Page / feature usage proxies (dynamic from live tables)
     const pageActivity = [
       { page: 'Home / Feed', metric: 'Posts', value: totalPosts },
       { page: 'Comments', metric: 'Comments', value: totalComments },
@@ -1320,6 +1469,7 @@ router.get('/analytics', async (req: any, res) => {
       { page: 'Matchmaking', metric: 'Matches', value: matchesMade },
       { page: 'Credits', metric: 'Transactions', value: creditTx },
       { page: 'Purges', metric: 'Purges', value: totalPurges },
+      { page: 'Certified', metric: 'Users', value: certifiedUsers },
     ].sort((a, b) => b.value - a.value);
 
     res.json({
@@ -1331,6 +1481,7 @@ router.get('/analytics', async (req: any, res) => {
         activeUsers,
         ghostUsers,
         premiumUsers,
+        certifiedUsers,
         totalPosts,
         totalComments,
         totalReactions,

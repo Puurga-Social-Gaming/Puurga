@@ -5,6 +5,8 @@ interface ConversationAttributes {
   id?: string;
   name?: string;
   isGroup: boolean;
+  /** Group profile image; null → client shows Puurga logo */
+  avatarUrl?: string | null;
   createdAt?: Date;
   updatedAt?: Date;
   participants?: {
@@ -19,6 +21,7 @@ class Conversation extends Model<ConversationAttributes> implements Conversation
   public id!: string;
   public name?: string;
   public isGroup!: boolean;
+  public avatarUrl?: string | null;
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
   public participants?: {
@@ -47,6 +50,11 @@ Conversation.init(
     isGroup: {
       type: DataTypes.BOOLEAN,
       defaultValue: false,
+    },
+    avatarUrl: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+      field: 'avatar_url',
     },
     createdAt: {
       type: DataTypes.DATE,

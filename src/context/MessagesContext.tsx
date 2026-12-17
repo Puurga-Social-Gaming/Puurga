@@ -45,17 +45,25 @@ export interface Message {
     full_name: string;
     username: string;
     avatar_url: string | null;
+    certification_slug?: string | null;
+    logo_certified?: boolean;
   };
 }
 
 export interface Conversation {
   id: string;
+  name?: string | null;
+  isGroup?: boolean;
+  /** Group profile image; null → Puurga logo on clients */
+  avatar_url?: string | null;
   participants: {
     id: string;
     full_name: string;
     username: string;
     avatar_url: string | null;
     show_online_status?: boolean;
+    certification_slug?: string | null;
+    logo_certified?: boolean;
   }[];
   latest_message?: {
     content: string;
@@ -73,6 +81,8 @@ export interface OnlineUser {
   avatar_url: string | null;
   isOnline: boolean;
   show_online_status?: boolean;
+  certification_slug?: string | null;
+  logo_certified?: boolean;
   /** friend = accepted, pending = outgoing request, contact = conversation only */
   relationship?: 'friend' | 'pending' | 'contact';
 }
@@ -108,6 +118,14 @@ interface MessagesContextType {
   sendTypingStatus: (conversationId: string, isTyping: boolean, text?: string) => Promise<void>;
   setCurrentConversation: (conversation: Conversation | null) => void;
   createConversation: (otherUserId: string) => Promise<Conversation | null>;
+  createGroupConversation: (
+    participantIds: string[],
+    name?: string
+  ) => Promise<Conversation | null>;
+  updateGroupConversation: (
+    conversationId: string,
+    payload: { name?: string; avatarFile?: File | null; clearAvatar?: boolean }
+  ) => Promise<Conversation | null>;
   loadOnlineUsers: () => Promise<void>;
 }
 
@@ -700,6 +718,88 @@ export const MessagesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   };
 
+  const createGroupConversation = async (
+    participantIds: string[],
+    name?: string
+  ): Promise<Conversation | null> => {
+    if (!user) return null;
+    const ids = Array.from(new Set(participantIds.filter((id) => id && id !== user.id)));
+    if (ids.length < 1) {
+      toast.error('Select at least one person');
+      return null;
+    }
+    try {
+      const response = await api.post('/messages/conversations', {
+        isGroup: true,
+        participantIds: ids,
+        name: name?.trim() || undefined,
+      });
+      await loadConversations();
+      return response.data;
+    } catch (error: any) {
+      console.error('Error creating group conversation:', error);
+      toast.error(
+        error?.response?.data?.error ||
+          error?.message ||
+          'Failed to create group'
+      );
+      return null;
+    }
+  };
+
+  const updateGroupConversation = async (
+    conversationId: string,
+    payload: { name?: string; avatarFile?: File | null; clearAvatar?: boolean }
+  ): Promise<Conversation | null> => {
+    if (!user) return null;
+    try {
+      const form = new FormData();
+      if (payload.name !== undefined) form.append('name', payload.name);
+      if (payload.clearAvatar) form.append('clearAvatar', '1');
+      if (payload.avatarFile) form.append('avatar', payload.avatarFile);
+
+      const response = await api.patch(
+        `/messages/conversations/${conversationId}`,
+        form,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      );
+
+      const patch = response.data as {
+        id: string;
+        name?: string | null;
+        avatar_url?: string | null;
+        isGroup?: boolean;
+      };
+
+      const apply = (c: Conversation): Conversation =>
+        c.id === conversationId
+          ? {
+              ...c,
+              name: patch.name ?? c.name,
+              avatar_url:
+                payload.clearAvatar
+                  ? null
+                  : patch.avatar_url !== undefined
+                    ? patch.avatar_url
+                    : c.avatar_url,
+              isGroup: true,
+            }
+          : c;
+
+      setConversations((prev) => prev.map(apply));
+      setCurrentConversation((prev) => (prev ? apply(prev) : prev));
+      return patch as Conversation;
+    } catch (error: any) {
+      console.error('Error updating group:', error);
+      toast.error(
+        error?.response?.data?.error ||
+          error?.message ||
+          'Failed to update group'
+      );
+      return null;
+    }
+  };
+
   const loadOnlineUsers = useCallback(async () => {
     if (!user) return;
 
@@ -815,7 +915,10 @@ export const MessagesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               id: message.fromUser.id,
               full_name: message.fromUser.name,
               username: message.fromUser.username,
-              avatar_url: message.fromUser.avatar,
+              avatar_url:
+                message.fromUser.avatar ||
+                message.fromUser.avatar_url ||
+                null,
             },
           };
           const next = [...prev, incoming];
@@ -858,7 +961,8 @@ export const MessagesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             senderId: message.fromUser.id,
             senderName: message.fromUser.name,
             senderUsername: message.fromUser.username,
-            senderAvatar: message.fromUser.avatar,
+            senderAvatar:
+              message.fromUser.avatar || message.fromUser.avatar_url || '',
             content: previewContent,
           });
         } else {
@@ -1232,6 +1336,8 @@ export const MessagesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         sendTypingStatus,
         setCurrentConversation,
         createConversation,
+        createGroupConversation,
+        updateGroupConversation,
         loadOnlineUsers
       }}
     >

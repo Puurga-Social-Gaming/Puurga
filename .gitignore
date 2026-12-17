@@ -38,3 +38,12 @@ coverage/
 .DS_Store
 Thumbs.db
 backend/uploads/
+.pgdata/
+
+# large media omitted from sync branch
+video_open_puurga/
+public/videos/
+src/puurge_img/
+src/ghosts/
+public/icons/
+uploads/

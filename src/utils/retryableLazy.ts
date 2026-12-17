@@ -41,7 +41,10 @@ export function retryableLazy<T extends React.ComponentType<any>>(
       // Only auto-reload once per 15s to avoid infinite loops
       if (now - last > 15_000) {
         sessionStorage.setItem(key, String(now));
-        window.location.reload();
+        // Cache-bust index.html so we don't reload a stale entry that points at deleted chunks
+        const url = new URL(window.location.href);
+        url.searchParams.set('_cb', String(now));
+        window.location.replace(url.toString());
         // Keep suspense hanging while reload starts
         return new Promise(() => undefined) as Promise<{ default: T }>;
       }

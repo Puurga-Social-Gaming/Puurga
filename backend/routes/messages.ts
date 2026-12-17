@@ -1,7 +1,11 @@
 ﻿import express from 'express';
+import path from 'path';
+import fs from 'fs';
+import multer from 'multer';
 import { supabaseAuth as auth, AuthRequest } from '../middleware/supabaseAuth';
 import { wsManager } from '../websocketManager';
 import { normalizeImageUrl } from '../utils/url';
+import { getUploadPath } from '../config/storage';
 import { allowsLiveTypingPreview, canSendMessage } from '../services/settingsService';
 import { NotificationService } from '../services/notificationService';
 import { validateNotGhosted } from '../middleware/restrictGhosted';
@@ -12,6 +16,18 @@ import { Message, Conversation, ConversationParticipant, User, Profile, Friendsh
 import { QueryTypes } from 'sequelize';
 
 const router = express.Router();
+
+const groupAvatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ok = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(
+      file.mimetype
+    );
+    if (ok) cb(null, true);
+    else cb(new Error('Invalid image type'));
+  },
+});
 
 // Get all conversations for the current user
 router.get('/conversations', auth, async (req: AuthRequest, res) => {
@@ -36,7 +52,7 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
     // Get top 50 most recent conversations from local database
     const conversations = await Conversation.findAll({
       where: { id: allConversationIds as any[] },
-      attributes: ['id', 'createdAt', 'updatedAt'],
+      attributes: ['id', 'name', 'isGroup', 'avatarUrl', 'createdAt', 'updatedAt'],
       order: [['updatedAt', 'DESC']],
       limit: 50
     });
@@ -64,15 +80,24 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
     if (participantUserIds.length > 0) {
       const profiles = await Profile.findAll({
         where: { id: participantUserIds as any[] },
-        attributes: ['id', 'full_name', 'username', 'avatar_url', 'show_online_status']
+        attributes: [
+          'id',
+          'full_name',
+          'username',
+          'avatar_url',
+          'show_online_status',
+          'certification_slug',
+          'logo_certified',
+        ]
       });
 
       profiles.forEach((p: any) => profilesMap.set(p.id, p));
     }
 
-    // Group participants by conversation ID
+    // Group participants by conversation ID (exclude current user for cleaner 1:1 / group titles)
     const conversationParticipants = new Map();
     (allParticipants || []).forEach((p: any) => {
+      if (p.userId === user.id) return;
       const profile = profilesMap.get(p.userId);
       if (profile) {
         if (!conversationParticipants.has(p.conversationId)) {
@@ -83,27 +108,42 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
           full_name: profile.full_name || 'Unknown User',
           username: profile.username || 'unknown',
           avatar_url: normalizeImageUrl(profile.avatar_url) || null,
-          show_online_status: Boolean((profile as any).show_online_status ?? true)
+          show_online_status: Boolean((profile as any).show_online_status ?? true),
+          certification_slug: profile.certification_slug || null,
+          logo_certified: Boolean(profile.logo_certified),
         });
       }
     });
 
-    // Bulk fetch unread counts for these conversations (to avoid N+1 problem)
-    const unreadCountsMap = new Map();
+    // Per-user unread: messages after THIS participant's last_read_at
+    // (group: another member reading must NOT clear your badge)
+    const unreadCountsMap = new Map<string, number>();
     if (targetIds.length > 0) {
       try {
-        const unreadCounts = await Message.findAll({
-          where: {
-            conversationId: targetIds as any[],
-            senderId: { [Op.ne]: user.id },
-            read: false
-          },
-          attributes: ['conversationId']
-        });
-
-        unreadCounts.forEach((msg: any) => {
-          unreadCountsMap.set(msg.conversationId, (unreadCountsMap.get(msg.conversationId) || 0) + 1);
-        });
+        const unreadRows = await sequelize.query(
+          `SELECT m.conversation_id, COUNT(*)::int AS cnt
+           FROM messages m
+           INNER JOIN conversation_participants cp
+             ON cp.conversation_id = m.conversation_id AND cp.user_id = :userId
+           WHERE m.conversation_id IN (:ids)
+             AND m.sender_id <> :userId
+             AND COALESCE(m.is_deleted, false) = false
+             AND (
+               cp.last_read_at IS NULL
+               OR m.created_at > cp.last_read_at
+             )
+           GROUP BY m.conversation_id`,
+          {
+            replacements: { ids: targetIds, userId: user.id },
+            type: QueryTypes.SELECT,
+          }
+        );
+        for (const row of unreadRows as any[]) {
+          unreadCountsMap.set(row.conversation_id, Number(row.cnt) || 0);
+        }
+        for (const id of targetIds) {
+          if (!unreadCountsMap.has(id)) unreadCountsMap.set(id, 0);
+        }
       } catch {
         // Gracefully ignore - unread counts will be 0
       }
@@ -118,7 +158,7 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
                 p.id as profile_id, p.full_name, p.username, p.avatar_url
          FROM messages m
          LEFT JOIN profiles p ON m.sender_id = p.id
-         WHERE m.conversation_id = ANY(CAST(:ids AS UUID[]))
+         WHERE m.conversation_id IN (:ids)
          ORDER BY m.created_at DESC
          LIMIT :lim`,
         {
@@ -127,11 +167,22 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
         }
       );
 
-      // Skip message_trash for now - table may not exist in local DB
-      // This can be added later if needed
+      // Hide previews for messages this user put in trash ("delete for me")
+      let trashedIds = new Set<string>();
+      try {
+        const trashRows = await sequelize.query(
+          `SELECT message_id FROM message_trash
+           WHERE user_id = :userId AND conversation_id IN (:ids) AND scope = 'me'`,
+          { replacements: { userId: user.id, ids: targetIds }, type: QueryTypes.SELECT }
+        );
+        trashedIds = new Set((trashRows as any[]).map((r) => String(r.message_id)));
+      } catch {
+        /* message_trash may be unavailable — show all previews */
+      }
 
       if (allMessages && allMessages.length > 0) {
         allMessages.forEach((msg: any) => {
+          if (trashedIds.has(String(msg.id))) return;
           if (!latestMessagesMap.has(msg.conversation_id)) {
             latestMessagesMap.set(msg.conversation_id, msg);
           }
@@ -153,26 +204,30 @@ router.get('/conversations', auth, async (req: AuthRequest, res) => {
 
       let latest_message = null;
       if (latestMsg) {
-        const senderProfile = latestMsg.profiles;
         latest_message = {
           content: latestMsg.is_deleted ? 'Message deleted' : latestMsg.content,
           created_at: latestMsg.created_at,
           is_from_current_user: latestMsg.from_user_id === user.id,
-          from_user: senderProfile ? {
-            id: senderProfile.id,
-            full_name: senderProfile.full_name || 'Unknown User',
-            username: senderProfile.username || 'unknown',
-            avatar_url: normalizeImageUrl(senderProfile.avatar_url) || null
+          from_user: latestMsg.profile_id ? {
+            id: latestMsg.profile_id,
+            full_name: latestMsg.full_name || 'Unknown User',
+            username: latestMsg.username || 'unknown',
+            avatar_url: normalizeImageUrl(latestMsg.avatar_url) || null
           } : { id: latestMsg.from_user_id, full_name: 'Unknown', username: 'unknown', avatar_url: null }
         };
       }
 
       return {
         id: conv.id,
+        name: conv.name || null,
+        isGroup: Boolean(conv.isGroup ?? conv.is_group),
+        avatar_url: normalizeImageUrl(
+          (conv as any).avatarUrl ?? (conv as any).avatar_url
+        ) || null,
         participants,
         latest_message,
         unread_count: unreadCountsMap.get(conv.id) || 0,
-        updated_at: conv.updated_at
+        updated_at: conv.updated_at || (conv as any).updatedAt
       };
     })
       .filter(Boolean);
@@ -215,7 +270,8 @@ router.get('/conversations/:conversationId/messages', auth, async (req: AuthRequ
       `SELECT m.id, m.content, m.images, m.created_at, m.sender_id AS from_user_id,
               m.read, m.read_at, m.is_edited, m.edited_at, m.is_deleted, m.deleted_at,
               m.is_encrypted, m.ciphertext, m.language,
-              p.id AS profile_id, p.full_name, p.username, p.avatar_url
+              p.id AS profile_id, p.full_name, p.username, p.avatar_url,
+              p.certification_slug, p.logo_certified
        FROM messages m
        LEFT JOIN profiles p ON m.sender_id = p.id
        WHERE m.conversation_id = :conversationId
@@ -244,6 +300,8 @@ router.get('/conversations/:conversationId/messages', auth, async (req: AuthRequ
         full_name: m.full_name,
         username: m.username,
         avatar_url: m.avatar_url,
+        certification_slug: m.certification_slug || null,
+        logo_certified: Boolean(m.logo_certified),
       } : null,
     }));
 
@@ -341,7 +399,9 @@ router.get('/conversations/:conversationId/messages', auth, async (req: AuthRequ
           id: msg.profiles?.id || msg.from_user_id,
           full_name: msg.profiles?.full_name || 'Unknown User',
           username: msg.profiles?.username || 'unknown',
-          avatar_url: normalizeImageUrl(msg.profiles?.avatar_url) || null
+          avatar_url: normalizeImageUrl(msg.profiles?.avatar_url) || null,
+          certification_slug: msg.profiles?.certification_slug || null,
+          logo_certified: Boolean(msg.profiles?.logo_certified),
         }
       };
     }));
@@ -441,7 +501,7 @@ router.post('/conversations/:conversationId/messages', auth, validateNotGhosted,
           id: profile.id,
           full_name: profile.full_name,
           username: profile.username,
-          avatar_url: profile.avatar_url,
+          avatar_url: normalizeImageUrl(profile.avatar_url) || null,
         } : null,
       };
     }
@@ -574,21 +634,87 @@ router.post('/conversations/:conversationId/messages', auth, validateNotGhosted,
   }
 });
 
-// Create or get conversation with another user
+// Create or get conversation (1:1 or group)
 router.post('/conversations', auth, validateNotGhosted, async (req: AuthRequest, res) => {
   try {
     const { user } = req;
-    const { otherUserId } = req.body;
+    const { otherUserId, participantIds, name, isGroup } = req.body || {};
 
     if (!user) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
 
+    const wantsGroup =
+      Boolean(isGroup) ||
+      (Array.isArray(participantIds) && participantIds.filter(Boolean).length >= 2);
+
+    // ── Group conversation ───────────────────────────────────────────
+    if (wantsGroup) {
+      const rawIds: string[] = Array.isArray(participantIds)
+        ? participantIds.map(String)
+        : otherUserId
+          ? [String(otherUserId)]
+          : [];
+      const uniqueOthers = Array.from(
+        new Set(rawIds.filter((id) => id && id !== user.id))
+      ).slice(0, 49);
+
+      if (uniqueOthers.length < 1) {
+        return res.status(400).json({ error: 'Select at least one other person for a group' });
+      }
+
+      for (const uid of uniqueOthers) {
+        if (await areBlocked(user.id, uid)) {
+          return res.status(403).json({
+            error: 'Cannot add a blocked user to a group',
+            code: 'USER_BLOCKED',
+          });
+        }
+      }
+
+      const groupName =
+        (typeof name === 'string' && name.trim().slice(0, 80)) ||
+        `Group (${uniqueOthers.length + 1})`;
+
+      const newConversation = await Conversation.create({
+        isGroup: true,
+        name: groupName,
+        avatarUrl: null,
+      });
+      const createdId = (newConversation as any).id as string;
+
+      await ConversationParticipant.bulkCreate(
+        [user.id, ...uniqueOthers].map((uid) => ({
+          conversationId: createdId,
+          userId: uid,
+        }))
+      );
+
+      const memberProfiles = await Profile.findAll({
+        where: { id: uniqueOthers },
+        attributes: ['id', 'full_name', 'username', 'avatar_url'],
+      });
+
+      return res.status(201).json({
+        id: createdId,
+        name: groupName,
+        isGroup: true,
+        avatar_url: null,
+        participants: (memberProfiles as any[]).map((p) => ({
+          id: p.id,
+          full_name: p.full_name || 'Unknown User',
+          username: p.username || 'unknown',
+          avatar_url: normalizeImageUrl(p.avatar_url) || null,
+        })),
+        unread_count: 0,
+      });
+    }
+
+    // ── 1:1 conversation ─────────────────────────────────────────────
     if (!otherUserId) {
       return res.status(400).json({ error: 'Other user ID is required' });
     }
 
-    // Prevent messaging yourself
     if (otherUserId === user.id) {
       return res.status(400).json({ error: 'Cannot message yourself' });
     }
@@ -600,16 +726,14 @@ router.post('/conversations', auth, validateNotGhosted, async (req: AuthRequest,
       });
     }
 
-    // Check if recipient allows messages from this user
     const messagePermission = await canSendMessage(user.id, otherUserId);
     if (!messagePermission.allowed) {
-      return res.status(403).json({ 
+      return res.status(403).json({
         error: messagePermission.reason || 'You cannot send messages to this user',
-        code: 'MESSAGE_NOT_ALLOWED'
+        code: 'MESSAGE_NOT_ALLOWED',
       });
     }
 
-    // Check if conversation already exists between these users
     let conversationId: string | null = null;
 
     const myRows = await ConversationParticipant.findAll({
@@ -619,16 +743,20 @@ router.post('/conversations', auth, validateNotGhosted, async (req: AuthRequest,
     const myConvIds = myRows.map((r) => r.conversationId);
 
     if (myConvIds.length > 0) {
-      const shared = await ConversationParticipant.findOne({
+      // Prefer existing non-group 1:1 with this user
+      const sharedRows = await ConversationParticipant.findAll({
         where: { conversationId: { [Op.in]: myConvIds }, userId: otherUserId },
         attributes: ['conversationId'],
       });
-      if (shared) {
-        conversationId = shared.conversationId;
+      for (const shared of sharedRows) {
+        const conv = await Conversation.findByPk(shared.conversationId);
+        if (conv && !(conv as any).isGroup) {
+          conversationId = shared.conversationId;
+          break;
+        }
       }
     }
 
-    // If no existing conversation, create a new one
     if (!conversationId) {
       const newConversation = await Conversation.create({ isGroup: false });
       const createdId = (newConversation as any).id as string;
@@ -640,7 +768,6 @@ router.post('/conversations', auth, validateNotGhosted, async (req: AuthRequest,
       ]);
     }
 
-    // Get the other user's profile info
     const otherUserProfile = await Profile.findOne({
       where: { id: otherUserId },
       attributes: ['id', 'full_name', 'username', 'avatar_url'],
@@ -648,19 +775,97 @@ router.post('/conversations', auth, validateNotGhosted, async (req: AuthRequest,
 
     res.json({
       id: conversationId,
-      participants: [{
-        id: otherUserProfile?.id || otherUserId,
-        full_name: otherUserProfile?.full_name || 'Unknown User',
-        username: otherUserProfile?.username || 'unknown',
-        avatar_url: normalizeImageUrl(otherUserProfile?.avatar_url) || null
-      }],
-      unread_count: 0
+      name: null,
+      isGroup: false,
+      participants: [
+        {
+          id: otherUserProfile?.id || otherUserId,
+          full_name: otherUserProfile?.full_name || 'Unknown User',
+          username: otherUserProfile?.username || 'unknown',
+          avatar_url: normalizeImageUrl(otherUserProfile?.avatar_url) || null,
+        },
+      ],
+      unread_count: 0,
     });
   } catch (error) {
     console.error('Error creating/getting conversation:', error);
     res.status(500).json({ error: 'Failed to create conversation' });
   }
 });
+
+/**
+ * Update group profile: name and/or avatar image.
+ * PATCH /api/messages/conversations/:conversationId
+ * multipart: avatar (optional file) + name (optional string)
+ */
+router.patch(
+  '/conversations/:conversationId',
+  auth,
+  validateNotGhosted,
+  groupAvatarUpload.single('avatar'),
+  async (req: AuthRequest, res) => {
+    try {
+      const { user } = req;
+      const { conversationId } = req.params;
+      if (!user) return res.status(401).json({ error: 'Unauthorized' });
+
+      const membership = await ConversationParticipant.findOne({
+        where: { conversationId, userId: user.id },
+      });
+      if (!membership) {
+        return res.status(403).json({ error: 'Not a participant of this conversation' });
+      }
+
+      const conversation = await Conversation.findByPk(conversationId);
+      if (!conversation) {
+        return res.status(404).json({ error: 'Conversation not found' });
+      }
+      if (!(conversation as any).isGroup) {
+        return res.status(400).json({ error: 'Only group chats have a group profile' });
+      }
+
+      const updates: Record<string, any> = { updatedAt: new Date() };
+      const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : undefined;
+      if (rawName !== undefined) {
+        if (!rawName) {
+          return res.status(400).json({ error: 'Group name cannot be empty' });
+        }
+        updates.name = rawName.slice(0, 80);
+      }
+
+      if (req.file) {
+        const ext = path.extname(req.file.originalname) || '.jpg';
+        const filename = `group-${conversationId}-${Date.now()}${ext}`;
+        const uploadDir = getUploadPath();
+        if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+        fs.writeFileSync(path.join(uploadDir, filename), req.file.buffer);
+        updates.avatarUrl = `/uploads/${filename}`;
+      }
+
+      // Allow clearing custom avatar → fall back to Puurga logo on clients
+      if (req.body?.clearAvatar === '1' || req.body?.clearAvatar === 'true') {
+        updates.avatarUrl = null;
+      }
+
+      if (Object.keys(updates).length <= 1 && !req.file) {
+        return res.status(400).json({ error: 'Nothing to update' });
+      }
+
+      await conversation.update(updates);
+      const refreshed = await Conversation.findByPk(conversationId);
+
+      return res.json({
+        id: conversationId,
+        name: (refreshed as any)?.name || null,
+        isGroup: true,
+        avatar_url: normalizeImageUrl((refreshed as any)?.avatarUrl) || null,
+      });
+    } catch (error) {
+      console.error('Error updating group conversation:', error);
+      return res.status(500).json({ error: 'Failed to update group' });
+    }
+  }
+);
 
 // Get users available for messaging (friends, pending requests, and contacts)
 router.get('/users/online', auth, async (req: AuthRequest, res) => {
@@ -809,47 +1014,73 @@ router.put('/conversations/:conversationId/read', auth, async (req: AuthRequest,
       return res.status(403).json({ error: 'Not authorized to mark messages as read in this conversation' });
     }
 
-    // Mark all unread messages from other users as read
-    const readAt = new Date().toISOString();
-    let messageIds: string[] = [];
+    // Capture previous cursor, then advance THIS user's only
+    const prevReadAt = (participant as any).lastReadAt
+      ? new Date((participant as any).lastReadAt)
+      : null;
+    const readAt = new Date();
 
     const unreadRows = await sequelize.query(
       `SELECT id FROM messages
-       WHERE conversation_id = :conversationId AND sender_id != :userId AND read = false`,
-      { replacements: { conversationId, userId: user.id }, type: QueryTypes.SELECT }
+       WHERE conversation_id = :conversationId
+         AND sender_id != :userId
+         AND COALESCE(is_deleted, false) = false
+         AND (
+           :prevReadAt::timestamptz IS NULL
+           OR created_at > :prevReadAt::timestamptz
+         )`,
+      {
+        replacements: {
+          conversationId,
+          userId: user.id,
+          prevReadAt: prevReadAt ? prevReadAt.toISOString() : null,
+        },
+        type: QueryTypes.SELECT,
+      }
     );
-    messageIds = (unreadRows as any[]).map((r) => r.id as string);
+    const messageIds = (unreadRows as any[]).map((r) => r.id as string);
 
+    await ConversationParticipant.update(
+      { lastReadAt: readAt } as any,
+      { where: { conversationId, userId: user.id } }
+    );
+
+    // Read receipts for senders (does NOT affect other members' unread badges —
+    // badges use last_read_at per participant)
     if (messageIds.length > 0) {
       await sequelize.query(
-        `UPDATE messages SET read = true, read_at = :readAt WHERE id IN (:messageIds)`,
-        { replacements: { readAt, messageIds }, type: QueryTypes.UPDATE }
+        `UPDATE messages
+         SET read = true, read_at = COALESCE(read_at, :readAt)
+         WHERE id IN (:messageIds)`,
+        {
+          replacements: { readAt: readAt.toISOString(), messageIds },
+          type: QueryTypes.UPDATE,
+        }
       );
 
-      // Notify other participants so senders see double-check (read) instantly
       const others = await ConversationParticipant.findAll({
         where: { conversationId, userId: { [Op.ne]: user.id } },
         attributes: ['userId'],
       });
       const otherIds = others.map((p) => p.userId);
-
       if (otherIds.length > 0) {
-        wsManager.broadcastToUsers(
-          otherIds,
-          {
-            type: 'message_read',
-            payload: {
-              conversationId,
-              userId: user.id,
-              readAt,
-              messageIds,
-            },
-          }
-        );
+        wsManager.broadcastToUsers(otherIds, {
+          type: 'message_read',
+          payload: {
+            conversationId,
+            userId: user.id,
+            readAt: readAt.toISOString(),
+            messageIds,
+          },
+        });
       }
     }
 
-    res.json({ success: true, readAt, messageIds });
+    res.json({
+      success: true,
+      readAt: readAt.toISOString(),
+      messageIds,
+    });
   } catch (error) {
     console.error('Error marking messages as read:', error);
     res.status(500).json({ error: 'Failed to mark messages as read' });
@@ -1377,7 +1608,27 @@ router.delete('/trash/:trashId', auth, async (req: AuthRequest, res) => {
   }
 });
 
-const MESSAGE_REACTION_EMOJIS = ['❤️', '👍', '🔥', '😂', '😮', '🎉'];
+const MESSAGE_REACTION_EMOJIS = [
+  '❤️',
+  '👍',
+  '🔥',
+  '😂',
+  '😮',
+  '🎉',
+  '😢',
+  '😡',
+  '👏',
+  '💯',
+  '⭐',
+  '🌀',
+];
+
+function isFlexibleMessageEmoji(emoji: string): boolean {
+  if (!emoji || emoji.length > 16) return false;
+  if (MESSAGE_REACTION_EMOJIS.includes(emoji)) return true;
+  // Allow common emoji / emoji+ZWJ sequences without opening arbitrary text
+  return /^[\p{Extended_Pictographic}\uFE0F\u200D]{1,8}$/u.test(emoji);
+}
 
 async function getMessageReactionSummary(messageId: string, userId: string) {
   const rows = await sequelize.query(
@@ -1402,7 +1653,7 @@ router.post('/conversations/:conversationId/messages/:messageId/reactions', auth
     const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji.trim() : '';
 
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
-    if (!MESSAGE_REACTION_EMOJIS.includes(emoji)) {
+    if (!isFlexibleMessageEmoji(emoji)) {
       return res.status(400).json({ error: 'Invalid emoji', allowed: MESSAGE_REACTION_EMOJIS });
     }
     if (!(await assertConversationParticipant(conversationId, user.id))) {

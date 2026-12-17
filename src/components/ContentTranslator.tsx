@@ -212,7 +212,11 @@ const ContentTranslator: React.FC<ContentTranslatorProps> = ({
 
   const showControls = alwaysShowControls || langsLikelyDiffer || Boolean(translatedText);
   if (!showControls) {
-    return renderContent ? <>{renderContent(content)}</> : <span className={className}>{content}</span>;
+    return renderContent ? (
+      <div className={`whitespace-pre-wrap break-words ${className}`}>{renderContent(content)}</div>
+    ) : (
+      <span className={`whitespace-pre-wrap break-words ${className}`}>{content}</span>
+    );
   }
 
   const hasRealTranslation = Boolean(translatedText && !isFakeTranslation(translatedText, content));

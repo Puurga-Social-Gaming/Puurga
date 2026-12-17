@@ -3,7 +3,13 @@ import { Camera, Save } from 'lucide-react';
 import { useUser } from '../../context/UserContext';
 import { toast } from 'react-hot-toast';
 import { DEFAULT_IMAGES } from '../../constants/defaultImages';
+import {
+  AVATAR_COMPRESS_EDGE,
+  COVER_COMPRESS_EDGE,
+  IMAGE_MAX_BYTES,
+} from '../../constants/mediaLayout';
 import api from '../../lib/axios';
+import imageCompression from 'browser-image-compression';
 import {
   BIO_MAX_LENGTH,
   bioCounterClass,
@@ -60,16 +66,28 @@ const ProfileSettings: React.FC = () => {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>, type: 'profile' | 'cover') => {
     const file = e.target.files?.[0];
     if (file) {
-      // Check file size (5MB limit)
-      const maxSize = 5 * 1024 * 1024; // 5MB in bytes
-      if (file.size > maxSize) {
+      if (file.size > IMAGE_MAX_BYTES) {
         toast.error(`${type === 'profile' ? 'Profile picture' : 'Cover photo'} size must be less than 5MB`);
         return;
       }
 
       try {
+        let uploadFile = file;
+        try {
+          const compressed = await imageCompression(file, {
+            maxSizeMB: type === 'cover' ? 2 : 0.8,
+            maxWidthOrHeight: type === 'cover' ? COVER_COMPRESS_EDGE : AVATAR_COMPRESS_EDGE,
+            useWebWorker: true,
+            fileType: file.type,
+            initialQuality: 0.85,
+          });
+          if (compressed.size <= file.size) uploadFile = compressed;
+        } catch {
+          /* keep original */
+        }
+
         const formData = new FormData();
-        formData.append(type === 'profile' ? 'avatar' : 'coverPhoto', file);
+        formData.append(type === 'profile' ? 'avatar' : 'coverPhoto', uploadFile);
 
         // Use the same axios instance as the rest of the app for proper token handling
         // Align with backend routes in backend/routes/users.ts
@@ -231,7 +249,7 @@ const ProfileSettings: React.FC = () => {
 
       <form onSubmit={handleSubmit} className="space-y-6" onClick={handleBackdropClick}>
         {/* Cover Photo Upload */}
-        <div className="relative w-full h-48 mb-16 rounded-lg overflow-hidden bg-[#2d2d2d]">
+        <div className="relative w-full aspect-[3/1] max-h-[500px] mb-16 rounded-2xl overflow-hidden bg-[#2d2d2d]">
           <img
             src={user.coverPhoto || DEFAULT_IMAGES.cover}
             alt="Cover"
@@ -426,7 +444,7 @@ const ProfileSettings: React.FC = () => {
           type="submit"
           disabled={!hasChanges || saveStatus === 'saving'}
           className={`w-full py-2 rounded-lg flex items-center justify-center space-x-2 ${hasChanges
-              ? 'bg-accent text-black hover:opacity-90'
+              ? 'bg-foreground text-background hover:opacity-90'
               : 'bg-muted text-white cursor-not-allowed'
             } transition-colors`}
         >

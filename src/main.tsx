@@ -6,6 +6,8 @@ import App from './App';
 import './index.css';
 import './styles/leaflet.css';
 import './styles/theme.css';
+// Locked sidebar widths (+10% left / ~+40% Actions rapides) — must load last
+import './styles/desktop-layout.lock.css';
 // Initialize font-size scaling from persisted user preference
 import './store/fontSizeStore';
 // Initialize desktop width preference (80% / 100%) — desktop only via CSS

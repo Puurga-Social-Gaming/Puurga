@@ -29,8 +29,11 @@ interface ProfileAttributes {
   purge_count?: number;
   is_ghost?: boolean;
   ghosted_at?: Date;
+  language?: string;
   certification_slug?: string;
   logo_certified?: boolean;
+  email_verified?: boolean;
+  identity_status?: 'accept' | 'verify' | 'reject' | 'pending';
   created_at?: Date;
   updated_at?: Date;
 }
@@ -63,8 +66,11 @@ class Profile extends Model<ProfileAttributes> implements ProfileAttributes {
   public purge_count?: number;
   public is_ghost?: boolean;
   public ghosted_at?: Date;
+  public language?: string;
   public certification_slug?: string;
   public logo_certified?: boolean;
+  public email_verified?: boolean;
+  public identity_status?: 'accept' | 'verify' | 'reject' | 'pending';
   public readonly created_at!: Date;
   public readonly updated_at!: Date;
 }
@@ -178,6 +184,11 @@ Profile.init({
     type: DataTypes.DATE,
     allowNull: true
   },
+  language: {
+    type: DataTypes.STRING(5),
+    allowNull: true,
+    defaultValue: 'en'
+  },
   certification_slug: {
     type: DataTypes.STRING,
     allowNull: true
@@ -185,6 +196,14 @@ Profile.init({
   logo_certified: {
     type: DataTypes.BOOLEAN,
     defaultValue: false
+  },
+  email_verified: {
+    type: DataTypes.BOOLEAN,
+    defaultValue: true
+  },
+  identity_status: {
+    type: DataTypes.STRING,
+    defaultValue: 'accept'
   },
   created_at: {
     type: DataTypes.DATE,

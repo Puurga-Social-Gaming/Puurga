@@ -35,7 +35,7 @@ const OnboardingAudioManager: React.FC = () => {
       audioRef.current.preload = 'auto';
     }
 
-    const enabled = true;
+    const enabled = !localStorage.getItem('hasSeenIntro');
     useOnboardingAudioStore.getState().initialize(enabled);
 
     if (!enabled) return;

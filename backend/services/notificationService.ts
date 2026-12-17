@@ -96,7 +96,6 @@ const TITLE_MAP: Record<string, string> = {
 export class NotificationService {
   static async create(params: CreateNotificationParams): Promise<any> {
     try {
-      const supabase = requireSupabase();
       const {
         type, senderId, receiverId, postId, commentId,
         conversationId, messageId, shareId, groupId, gameId,
@@ -113,35 +112,44 @@ export class NotificationService {
       const allowed = await this.checkPreference(receiverId, type);
       if (!allowed) return null;
 
-      const row: Record<string, any> = {
-        type,
-        title: title || TITLE_MAP[type] || 'Notification',
-        message: message || '',
-        sender_id: senderId || null,
-        receiver_id: receiverId,
-        read: false,
-        is_read: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        metadata: metadata || {},
-      };
-      if (postId) row.post_id = postId;
-      if (commentId) row.comment_id = commentId;
-      if (conversationId) row.conversation_id = conversationId;
-      if (messageId) row.message_id = messageId;
-      if (shareId) row.share_id = shareId;
-      if (groupId) row.group_id = groupId;
-      if (gameId) row.game_id = gameId;
-      if (friendRequestId) row.friend_request_id = friendRequestId;
-
-      const { data: notification, error } = await supabase
-        .from('notifications')
-        .insert(row)
-        .select()
-        .single();
-
-      if (error) {
-        console.error('Error creating notification:', error);
+      const now = new Date();
+      const meta = metadata || {};
+      // Persist via Postgres (Sequelize) — Supabase client is a noop in this stack
+      const inserted = await sequelize.query(
+        `INSERT INTO notifications (
+           id, type, title, message, sender_id, receiver_id, user_id, from_user_id,
+           read, is_read, post_id, comment_id, conversation_id, message_id,
+           share_id, group_id, game_id, friend_request_id, metadata, created_at, updated_at
+         ) VALUES (
+           gen_random_uuid(), :type, :title, :message, :senderId, :receiverId, :receiverId, :senderId,
+           false, false, :postId, :commentId, :conversationId, :messageId,
+           :shareId, :groupId, :gameId, :friendRequestId, CAST(:metadata AS jsonb), :now, :now
+         )
+         RETURNING *`,
+        {
+          replacements: {
+            type,
+            title: title || TITLE_MAP[type] || 'Notification',
+            message: message || '',
+            senderId: senderId || null,
+            receiverId,
+            postId: postId || null,
+            commentId: commentId || null,
+            conversationId: conversationId || null,
+            messageId: messageId || null,
+            shareId: shareId || null,
+            groupId: groupId || null,
+            gameId: gameId || null,
+            friendRequestId: friendRequestId || null,
+            metadata: JSON.stringify(meta),
+            now,
+          },
+          type: QueryTypes.SELECT,
+        }
+      );
+      const notification = Array.isArray(inserted) ? (inserted as any[])[0] : null;
+      if (!notification) {
+        console.error('Error creating notification: empty insert result');
         return null;
       }
 

@@ -52,12 +52,15 @@ router.get('/', auth, async (req: AuthRequest, res) => {
       visibleNotifications.map((n: any) => n.sender_id).filter(Boolean)
     ));
 
-    // Fetch sender profiles
+    // Fetch sender profiles (avatars live on profiles; users.avatar is a fallback)
     const profileMap = new Map<string, any>();
     if (senderIds.length > 0) {
       const [profilesRes, usersRes] = await Promise.all([
-        Profile.findAll({ where: { id: senderIds }, attributes: ['id', 'full_name', 'username', 'avatar_url'] }),
-        User.findAll({ where: { id: senderIds }, attributes: ['id', 'avatar_url'] }),
+        Profile.findAll({
+          where: { id: senderIds },
+          attributes: ['id', 'full_name', 'username', 'avatar_url', 'certification_slug', 'logo_certified'],
+        }),
+        User.findAll({ where: { id: senderIds }, attributes: ['id', 'avatar', 'name', 'username'] }),
       ]);
 
       const profiles = profilesRes as any[];
@@ -66,10 +69,15 @@ router.get('/', auth, async (req: AuthRequest, res) => {
       for (const p of profiles) profileMap.set(p.id, p);
       for (const u of usersTbl) {
         const existing = profileMap.get(u.id);
-        if (existing && !existing.avatar_url && u.avatar_url) {
-          existing.avatar_url = u.avatar_url;
-        } else if (!existing) {
-          profileMap.set(u.id, { id: u.id, avatar_url: u.avatar_url });
+        if (existing) {
+          if (!existing.avatar_url && u.avatar) existing.avatar_url = u.avatar;
+        } else {
+          profileMap.set(u.id, {
+            id: u.id,
+            full_name: u.name || '',
+            username: u.username || '',
+            avatar_url: u.avatar || null,
+          });
         }
       }
     }
@@ -90,6 +98,10 @@ router.get('/', auth, async (req: AuthRequest, res) => {
           name: sender?.full_name || '',
           username: sender?.username || '',
           avatar: normalizeImageUrl(sender?.avatar_url) || '',
+          certification_slug: sender?.certification_slug || null,
+          certificationSlug: sender?.certification_slug || null,
+          logo_certified: Boolean(sender?.logo_certified),
+          logoCertified: Boolean(sender?.logo_certified),
         },
         data: {
           friendRequestId: n.friend_request_id || undefined,

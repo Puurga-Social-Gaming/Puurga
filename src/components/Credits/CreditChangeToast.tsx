@@ -16,7 +16,7 @@ export interface CreditChangeData {
 const SOURCE_CONFIG: Record<string, { icon: ReactNode; color: string; bgColor: string; label: string }> = {
   post: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-green-400', bgColor: 'bg-green-500/10 border-green-500/20', label: 'Create Post' },
   like: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-blue-400', bgColor: 'bg-blue-500/10 border-blue-500/20', label: 'Like' },
-  comment: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-purple-400', bgColor: 'bg-purple-500/10 border-purple-500/20', label: 'Comment' },
+  comment: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-blue-400', bgColor: 'bg-blue-500/10 border-blue-500/20', label: 'Comment' },
   game: { icon: <Gamepad2 className="w-4 h-4" />, color: 'text-orange-400', bgColor: 'bg-orange-500/10 border-orange-500/20', label: 'Game Reward' },
   redeem_user: { icon: <Ghost className="w-4 h-4" />, color: 'text-amber-400', bgColor: 'bg-amber-500/10 border-amber-500/20', label: 'Ghost Reward' },
   redeem_friend: { icon: <Ghost className="w-4 h-4" />, color: 'text-cyan-400', bgColor: 'bg-cyan-500/10 border-cyan-500/20', label: 'Redeem Friend' },
@@ -26,7 +26,7 @@ const SOURCE_CONFIG: Record<string, { icon: ReactNode; color: string; bgColor: s
   spend: { icon: <ArrowDownRight className="w-4 h-4" />, color: 'text-red-400', bgColor: 'bg-red-500/10 border-red-500/20', label: 'Purchase' },
   package: { icon: <ArrowDownRight className="w-4 h-4" />, color: 'text-red-400', bgColor: 'bg-red-500/10 border-red-500/20', label: 'Package' },
   certification: { icon: <ArrowDownRight className="w-4 h-4" />, color: 'text-red-400', bgColor: 'bg-red-500/10 border-red-500/20', label: 'Certification' },
-  transfer: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-indigo-400', bgColor: 'bg-indigo-500/10 border-indigo-500/20', label: 'Transfer' },
+  transfer: { icon: <ArrowUpRight className="w-4 h-4" />, color: 'text-blue-400', bgColor: 'bg-blue-500/10 border-blue-500/20', label: 'Transfer' },
   inactivity: { icon: <AlertTriangle className="w-4 h-4" />, color: 'text-red-400', bgColor: 'bg-red-500/10 border-red-500/20', label: 'Inactivity' },
   penalty: { icon: <AlertTriangle className="w-4 h-4" />, color: 'text-red-400', bgColor: 'bg-red-500/10 border-red-500/20', label: 'Penalty' },
 };

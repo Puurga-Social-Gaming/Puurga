@@ -457,7 +457,7 @@ const ShareModal: React.FC<ShareModalProps> = ({
                                   }`}
                                 />
                                 {selected && (
-                                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-accent text-black flex items-center justify-center border-2 border-card">
+                                  <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-foreground text-background flex items-center justify-center border-2 border-card">
                                     <Check size={12} strokeWidth={3} />
                                   </span>
                                 )}

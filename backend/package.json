@@ -19,7 +19,10 @@
     "sync-users:cleanup-auth": "ts-node scripts/syncUsersToAuth.ts --cleanup-auth",
     "sync-users:cleanup-all": "ts-node scripts/syncUsersToAuth.ts --cleanup-all",
     "sync-users:sync-emails": "ts-node scripts/syncUsersToAuth.ts --sync-emails",
-    "setup:db": "bash scripts/setupLocalDb.sh"
+    "setup:db": "bash scripts/setupLocalDb.sh",
+    "test:profile-security": "node scripts/testProfileSecurity.js",
+    "test:identity-validation": "node scripts/testIdentityValidation.js",
+    "test:security": "npm run test:profile-security && npm run test:identity-validation"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.50.0",

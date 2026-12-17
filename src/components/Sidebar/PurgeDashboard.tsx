@@ -79,11 +79,11 @@ const PurgeDashboard: React.FC = () => {
   return (
     <div className="mb-3 min-w-0 overflow-hidden">
       <div className="flex items-center justify-between gap-2 mb-3 min-w-0">
-        <h2 className="text-sm font-bold text-foreground flex items-center gap-1.5 min-w-0 truncate">
-          <AlertTriangle size={14} className="text-muted shrink-0" />
+        <h2 className="text-base font-bold text-foreground flex items-center gap-1.5 min-w-0 truncate">
+          <AlertTriangle size={15} className="text-muted shrink-0" />
           <span className="truncate">{t('rightSidebar.purgeRisk', 'Purge Risk')}</span>
         </h2>
-        <span className={`text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-full shrink-0 ${
+        <span className={`text-xs uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 ${
           purgeRisk < 25 ? 'bg-card-hover text-muted' :
           purgeRisk < 50 ? 'bg-accent/10 text-foreground/70' :
           purgeRisk < 75 ? 'bg-accent/20 text-foreground' :
@@ -94,7 +94,7 @@ const PurgeDashboard: React.FC = () => {
       </div>
 
       <div className="mb-4">
-        <div className="h-2 bg-card-hover rounded-full overflow-hidden">
+        <div className="h-2.5 bg-card-hover rounded-full overflow-hidden">
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: `${purgeRisk}%` }}
@@ -102,16 +102,16 @@ const PurgeDashboard: React.FC = () => {
             className={`h-full bg-gradient-to-r ${getRiskColor(purgeRisk)} rounded-full`}
           />
         </div>
-        <div className="flex justify-between mt-1.5 text-[10px] text-muted">
+        <div className="flex justify-between mt-1.5 text-xs text-muted">
           <span>Safe</span>
-          <span>{purgeRisk}%</span>
+          <span className="font-medium text-foreground">{purgeRisk}%</span>
           <span>At Risk</span>
         </div>
       </div>
 
       <div className="mb-3 px-1">
-        <h3 className="text-xs font-medium text-muted flex items-center gap-2">
-          <Ghost size={14} />
+        <h3 className="text-sm font-medium text-muted flex items-center gap-2">
+          <Ghost size={15} />
           Ghosted Friends ({ghostedFriends.length})
         </h3>
       </div>
@@ -121,8 +121,8 @@ const PurgeDashboard: React.FC = () => {
           <div className="w-6 h-6 border-2 border-accent border-t-transparent rounded-full animate-spin" />
         </div>
       ) : ghostedFriends.length === 0 ? (
-        <div className="text-center py-4 text-muted text-xs">
-          <Ghost size={24} className="mx-auto mb-2 opacity-30" />
+        <div className="text-center py-4 text-muted text-sm">
+          <Ghost size={26} className="mx-auto mb-2 opacity-30" />
           <p>No ghosted friends</p>
         </div>
       ) : (
@@ -150,8 +150,8 @@ const PurgeDashboard: React.FC = () => {
                   <ProfileLink username={friend.username} className="text-sm text-foreground truncate hover:text-accent block">
                     {friend.name}
                   </ProfileLink>
-                  <div className="flex items-center gap-2 text-[10px] text-muted">
-                    <Clock size={10} />
+                  <div className="flex items-center gap-2 text-xs text-muted">
+                    <Clock size={11} />
                     <span>{formatDuration(friend.purgeDuration)}</span>
                   </div>
                 </div>
@@ -159,8 +159,8 @@ const PurgeDashboard: React.FC = () => {
 
               <div className="flex items-center gap-2">
                 <div className="text-right mr-2">
-                  <div className="flex items-center gap-1 text-[10px] text-muted">
-                    <Coins size={10} />
+                  <div className="flex items-center gap-1 text-xs text-muted">
+                    <Coins size={12} />
                     <span className={userCredits >= friend.creditsRequired ? 'text-foreground/70' : 'text-red-500/70'}>
                       {formatCredits(friend.creditsRequired ?? 0)}
                     </span>
@@ -185,9 +185,9 @@ const PurgeDashboard: React.FC = () => {
       )}
 
       {userCredits > 0 && (
-        <div className="mt-3 pt-3 border-t border-border px-1 flex items-center justify-between text-xs">
+        <div className="mt-3 pt-3 border-t border-border px-1 flex items-center justify-between text-sm">
           <span className="text-muted">Available Credits</span>
-          <span className="text-foreground font-medium">{formatCredits(userCredits)}</span>
+          <span className="text-foreground font-semibold">{formatCredits(userCredits)}</span>
         </div>
       )}
     </div>

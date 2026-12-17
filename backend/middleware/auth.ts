@@ -34,7 +34,25 @@ interface TokenClaims {
   sub?: string;
   email?: string;
   exp?: number;
+  purpose?: string;
   user_metadata?: Record<string, string | undefined>;
+}
+
+/** JWT purpose=email_verify may only hit these paths (OTP flow). */
+const EMAIL_VERIFY_ALLOWED_PATHS = new Set([
+  '/api/auth/verify-email',
+  '/api/auth/resend-verification',
+]);
+
+function isEmailVerifyAllowedPath(req: Request): boolean {
+  const raw = `${req.baseUrl || ''}${req.path || ''}` || req.originalUrl || '';
+  const path = raw.split('?')[0].replace(/\/+$/, '') || '/';
+  if (EMAIL_VERIFY_ALLOWED_PATHS.has(path)) return true;
+  // Fallback: match suffix when mounted under a proxy prefix
+  return (
+    path.endsWith('/auth/verify-email') ||
+    path.endsWith('/auth/resend-verification')
+  );
 }
 
 interface CachedAuth {
@@ -44,6 +62,17 @@ interface CachedAuth {
 
 const AUTH_CACHE_TTL_MS = 60_000;
 const authCache = new Map<string, CachedAuth>();
+
+/** Drop cached auth rows for a user (call after profile/security updates). */
+export function invalidateAuthCacheForUser(userId: string) {
+  for (const [token, cached] of authCache.entries()) {
+    if (cached.user?.id === userId) authCache.delete(token);
+  }
+}
+
+export function invalidateAuthCacheToken(token?: string | null) {
+  if (token) authCache.delete(token.replace(/^Bearer\s+/i, ''));
+}
 
 function isPlaceholderName(name?: string | null): boolean {
   if (!name?.trim()) return true;
@@ -173,19 +202,25 @@ export const auth = async (req: Request, res: Response, next: NextFunction) => {
       return next();
     }
 
-    // Verify token locally using JWT_SECRET
-    let claims = verifyTokenLocally(token);
-
+    // Verify token locally using JWT_SECRET — never accept unsigned/forged JWTs
+    const claims = verifyTokenLocally(token);
     if (!claims) {
-      // If local verification fails, try decoding without verification (for expired tokens)
-      claims = decodeToken(token);
-      if (!claims) {
-        return res.status(401).json({ message: 'Invalid token' });
-      }
-      // If token is expired, return 401
-      if (claims.exp && claims.exp * 1000 < Date.now()) {
+      // Distinguish expired vs invalid when possible (decode only for error message)
+      const decoded = decodeToken(token);
+      if (decoded?.exp && decoded.exp * 1000 < Date.now()) {
         return res.status(401).json({ message: 'Token expired' });
       }
+      return res.status(401).json({ message: 'Invalid token' });
+    }
+
+    // Restrict OTP / pending-verification JWTs to verify + resend only
+    if (claims.purpose === 'email_verify' && !isEmailVerifyAllowedPath(req)) {
+      return res.status(403).json({
+        message:
+          'Cette adresse e-mail nécessite une confirmation avant l’activation du compte.',
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+        requiresVerification: true,
+      });
     }
 
     // Build auth user from database
@@ -195,8 +230,10 @@ export const auth = async (req: Request, res: Response, next: NextFunction) => {
       claims.user_metadata ?? {}
     );
 
-    // Cache the result
-    authCache.set(token, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+    // Do not cache purpose-scoped tokens as full session auth
+    if (claims.purpose !== 'email_verify') {
+      authCache.set(token, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+    }
     (req as AuthRequest).user = authUser;
     next();
   } catch (error: any) {

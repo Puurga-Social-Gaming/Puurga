@@ -104,7 +104,7 @@ const CallRoom: React.FC<CallRoomProps> = ({
           <p className="text-muted text-sm mb-4">{error}</p>
           <button
             onClick={handleManualLeave}
-            className="px-4 py-2 bg-accent text-black rounded-lg hover:opacity-90 transition-colors"
+            className="px-4 py-2 bg-foreground text-background rounded-lg hover:opacity-90 transition-colors"
           >
             Close
           </button>

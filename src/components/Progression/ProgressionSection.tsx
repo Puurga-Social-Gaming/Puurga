@@ -51,7 +51,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 const CATEGORY_COLORS: Record<string, string> = {
   social: 'text-pink-400 bg-pink-400/10',
   gaming: 'text-blue-400 bg-blue-400/10',
-  progression: 'text-purple-400 bg-purple-400/10',
+  progression: 'text-blue-400 bg-blue-400/10',
   streak: 'text-orange-400 bg-orange-400/10',
   special: 'text-yellow-400 bg-yellow-400/10',
 };
@@ -131,8 +131,8 @@ export default function ProgressionSection() {
         {/* Progression Stats */}
         {progressionStats && (
           <div className="grid grid-cols-3 gap-3">
-            <div className="text-center p-3 bg-purple-500/10 rounded-xl border border-purple-500/20">
-              <p className="text-2xl font-bold text-purple-400">{progressionStats.unlocked}</p>
+            <div className="text-center p-3 bg-blue-500/10 rounded-xl border border-blue-500/20">
+              <p className="text-2xl font-bold text-blue-400">{progressionStats.unlocked}</p>
               <p className="text-[10px] text-foreground/60 mt-1">Achievements</p>
             </div>
             <div className="text-center p-3 bg-orange-500/10 rounded-xl border border-orange-500/20">

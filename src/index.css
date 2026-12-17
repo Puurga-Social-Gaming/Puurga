@@ -15,37 +15,38 @@ html.app-chrome-locked body {
 
   /* ===== LIGHT MODE ===== */
   :root {
-    /* Brand Colors - Silver Gray Primary */
-    --accent: 156 163 175;
-    /* Silver Gray #9CA3AF */
-    --accent-hover: 107 114 128;
-    /* Darker Gray #6B7280 */
-    --accent-light: 229 231 235;
-    /* Light Gray tint */
+    /* Brand Colors — blue with black & white */
+    --accent: 37 99 235;
+    /* #2563EB */
+    --accent-hover: 29 78 216;
+    /* #1D4ED8 */
+    --accent-light: 219 234 254;
+    /* #DBEAFE */
+    --accent-rgb: 37, 99, 235;
 
-    /* Highlight Colors - Silver accents */
-    --highlight: 203 213 225;
-    /* #CBD5E1 - Slate-300 */
-    --highlight-hover: 148 163 184;
-    /* #94A3B8 - Slate-400 */
-    --highlight-light: 241 245 249;
-    /* #F1F5F9 - Slate-100 */
+    /* Highlight Colors - Blue accents */
+    --highlight: 59 130 246;
+    /* #3B82F6 */
+    --highlight-hover: 37 99 235;
+    /* #2563EB */
+    --highlight-light: 239 246 255;
+    /* #EFF6FF */
 
     /* Backgrounds - Light Theme with depth */
-    --bg: 248 250 252;
-    /* Cool Gray #F8FAFC */
-    --bg-secondary: 241 245 249;
-    /* #F1F5F9 - Light Grey */
+    --bg: 241 245 249;
+    /* #F1F5F9 */
+    --bg-secondary: 226 232 240;
+    /* #E2E8F0 */
 
-    /* Foreground/Text - BLACK for light mode */
-    --fg: 17 17 17;
-    /* Near Black #111111 */
-    --fg-secondary: 64 64 64;
-    /* #404040 - Dark Grey Text */
-    --muted: 115 115 115;
-    /* #737373 */
-    --muted-light: 156 163 175;
-    /* #9CA3AF */
+    /* Foreground/Text — high contrast for icons & labels */
+    --fg: 15 23 42;
+    /* #0F172A */
+    --fg-secondary: 51 65 85;
+    /* #334155 */
+    --muted: 71 85 105;
+    /* #475569 — readable icon stroke on white */
+    --muted-light: 100 116 139;
+    /* #64748B */
 
     /* Components */
     --card: 255 255 255;
@@ -84,16 +85,15 @@ html.app-chrome-locked body {
   }
 
   /* ===== DARK MODE ===== */
-  /* Matches reference images: very dark black background, dark grey cards, 
-     subtle dark borders (no white lines), off-white accents */
+  /* Dark theme: black / white / blue */
   .dark {
-    /* Brand Colors - Off-White Primary */
-    --accent: 245 245 245;
-    /* Off-White #F5F5F5 */
-    --accent-hover: 255 255 255;
-    /* Pure White on hover */
-    --accent-light: 255 255 255 / 0.1;
-    /* White tint for dark mode */
+    /* Brand Colors - Blue Primary */
+    --accent: 96 165 250;
+    /* #60A5FA */
+    --accent-hover: 147 197 253;
+    /* #93C5FD */
+    --accent-light: 59 130 246 / 0.15;
+    --accent-rgb: 96, 165, 250;
 
     /* Backgrounds - Very Dark (per reference images) */
     --bg: 13 13 13;
@@ -361,12 +361,13 @@ a[href^="/profile/"]:active {
  * Desktop layout width (lg+ only — mobile untouched)
  * compact (80%): centered shell; narrower sidebars; fixed UI stays inside shell
  * full (100%): content shell 100%; header bar 100%; logo/controls 90% inset
+ *
+ * LOCKED sidebar widths (--desktop-nav-w / --desktop-aside-w) live in
+ * ./styles/desktop-layout.lock.css (imported last). Do not redefine them here.
  */
 @media (min-width: 1024px) {
   :root {
     --desktop-gutter: 0%;
-    --desktop-nav-w: 220px;
-    --desktop-aside-w: 260px;
     --page-shell-pad-x: 20px;
     --fixed-shell-inset: 1.25rem;
   }
@@ -376,8 +377,6 @@ a[href^="/profile/"]:active {
     --desktop-header-width: 80%;
     --desktop-header-inner: 100%;
     --desktop-gutter: 10%;
-    --desktop-nav-w: 176px;
-    --desktop-aside-w: 220px;
     --page-shell-pad-x: 14px;
   }
 
@@ -386,8 +385,6 @@ a[href^="/profile/"]:active {
     --desktop-header-width: 100%;
     --desktop-header-inner: 90%;
     --desktop-gutter: 0%;
-    --desktop-nav-w: 220px;
-    --desktop-aside-w: 260px;
     --page-shell-pad-x: 20px;
   }
 
@@ -566,16 +563,6 @@ a[href^="/profile/"]:active {
 }
 
 @media (min-width: 1280px) {
-  html.desktop-width-full {
-    --desktop-nav-w: 240px;
-    --desktop-aside-w: 300px;
-  }
-
-  html.desktop-width-compact {
-    --desktop-nav-w: 188px;
-    --desktop-aside-w: 220px;
-  }
-
   html.desktop-width-compact .super-admin-page .sa-stats-grid,
   html.desktop-width-compact .super-admin-page .sa-metric-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -584,8 +571,6 @@ a[href^="/profile/"]:active {
 
 @media (min-width: 1536px) {
   html.desktop-width-compact {
-    --desktop-nav-w: 200px;
-    --desktop-aside-w: 240px;
     --page-shell-pad-x: 16px;
   }
 
@@ -598,19 +583,19 @@ a[href^="/profile/"]:active {
   }
 }
 
-/* ─── Welcome Center Nav Item ─────────────────────────────── */
+/* ─── Welcome Center Nav Item (blue / black / white) ──────── */
 .welcome-pulse {
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.08), rgba(168, 85, 247, 0.04));
-  border-left-color: rgba(139, 92, 246, 0.4) !important;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.12), rgba(59, 130, 246, 0.05));
+  border-left-color: rgba(37, 99, 235, 0.45) !important;
   animation: welcome-float 3s ease-in-out infinite;
 }
 
 .welcome-pulse .shrink-0 {
-  filter: drop-shadow(0 0 4px rgba(139, 92, 246, 0.3));
+  filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.35));
 }
 
 .welcome-pulse span:last-child {
-  background: linear-gradient(135deg, #a78bfa, #c084fc);
+  background: linear-gradient(135deg, #60A5FA, #3B82F6);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -619,25 +604,27 @@ a[href^="/profile/"]:active {
 @keyframes welcome-float {
   0%, 100% {
     transform: translateY(0);
-    box-shadow: 0 0 0 rgba(139, 92, 246, 0);
+    box-shadow: 0 0 0 rgba(37, 99, 235, 0);
   }
   50% {
     transform: translateY(-1px);
-    box-shadow: 0 0 8px rgba(139, 92, 246, 0.15);
+    box-shadow: 0 0 8px rgba(37, 99, 235, 0.2);
   }
 }
 
 /* Light mode override */
 :root:not(.dark) .welcome-pulse {
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.06), rgba(168, 85, 247, 0.03));
-  border-left-color: rgba(139, 92, 246, 0.3) !important;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(59, 130, 246, 0.04));
+  border-left-color: rgba(37, 99, 235, 0.35) !important;
 }
 
 :root:not(.dark) .welcome-pulse span:last-child {
-  background: linear-gradient(135deg, #7c3aed, #9333ea);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  background: none;
+  -webkit-background-clip: unset;
+  -webkit-text-fill-color: unset;
+  background-clip: unset;
+  color: rgb(var(--fg));
+  font-weight: 600;
 }
 
 /* Glass Bubble Animations for Game Sidebar */

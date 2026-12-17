@@ -20,6 +20,16 @@ import { progressionEngine } from '../services/progressionEngine';
 import { User, Profile, Post, Like, Friendship, FriendRequest, Comment, sequelize, Op } from '../models';
 import { QueryTypes } from 'sequelize';
 import { getUploadPath } from '../config/storage';
+import { invalidateAuthCacheForUser, invalidateAuthCacheToken } from '../middleware/supabaseAuth';
+import {
+  cleanText,
+  looksLikeSqlInjection,
+} from '../utils/inputSanitize';
+import {
+  evaluateIdentity,
+  logIdentityDecision,
+} from '../services/identityValidation';
+import { createEmailVerification } from '../services/emailVerificationService';
 
 const router = express.Router();
 
@@ -78,78 +88,66 @@ router.get('/profile', auth, async (req: AuthRequest, res) => {
       return res.status(401).json({ error: 'Not authenticated' });
     }
 
-    // Fetch profile from local database
+    // GET never applies body fields — DB is the source of truth (not auth cache)
     const profile = await Profile.findByPk(user.id);
-
     if (!profile) {
       return res.status(404).json({ error: 'Profile not found' });
     }
 
-    // Calculate stats using local database
-    const [followersCount, followingCount, posts] = await Promise.all([
+    const data = (profile as any).toJSON ? (profile as any).toJSON() : profile;
+
+    const [followersCount, followingCount, postsCount] = await Promise.all([
       Friendship.count({ where: { friend_id: user.id, status: 'accepted' } }),
       Friendship.count({ where: { user_id: user.id, status: 'accepted' } }),
-      Post.findAll({ 
-        where: { user_id: user.id },
-        attributes: ['id']
-      })
+      Post.count({ where: { user_id: user.id } }),
     ]);
 
     let puurgas = 0;
-    if (posts && posts.length > 0) {
-      const postIds = posts.map((p: any) => p.id);
-      try {
-        puurgas = await Like.count({ 
-          where: { post_id: postIds as any[] }
-        });
-      } catch {
-        // likes table may not exist - fall back to reactions
-        puurgas = await sequelize.query(
-          `SELECT COUNT(*) as count FROM reactions WHERE post_id = ANY($1) AND type = 'like'`,
-          {
-            replacements: [postIds],
-            type: QueryTypes.SELECT
-          }
-        ).then((result: any) => result[0]?.count || 0);
-      }
+    try {
+      const likeCount = await sequelize.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+         FROM reactions r
+         INNER JOIN posts p ON p.id = r.post_id
+         WHERE p.user_id = :userId AND r.type = 'like'`,
+        { replacements: { userId: user.id }, type: QueryTypes.SELECT }
+      );
+      puurgas = Number(likeCount[0]?.count || 0);
+    } catch {
+      puurgas = 0;
     }
 
-    // Get credits from profile (prefer purga_points, fallback to credits)
-    const credits = Number(profile.purga_points ?? 0);
+    const credits = Number(data.purga_points ?? data.credits ?? 0);
+    const fullName = data.full_name || user.full_name;
+    const username = data.username || user.username;
+    const email = data.email || user.email;
 
-    // Return profile with both snake_case and camelCase for compatibility
-    // Prefer auth-resolved name/username (middleware heals "New User" placeholders)
-    const responseData = {
-      ...profile,
-      full_name: user.full_name || profile.full_name,
-      username: user.username || profile.username,
-      name: user.full_name || profile.full_name,
-      avatar: normalizeImageUrl(profile.avatar_url),
-      avatar_url: normalizeImageUrl(profile.avatar_url),
-      coverPhoto: normalizeImageUrl(profile.cover_photo),
-      cover_photo: normalizeImageUrl(profile.cover_photo),
-      email: user.email,
+    res.json({
+      ...data,
+      full_name: fullName,
+      username,
+      name: fullName,
+      avatar: normalizeImageUrl(data.avatar_url),
+      avatar_url: normalizeImageUrl(data.avatar_url),
+      coverPhoto: normalizeImageUrl(data.cover_photo),
+      cover_photo: normalizeImageUrl(data.cover_photo),
+      email,
       credits,
       purga_points: credits,
-      certification_slug: profile.certification_slug || null,
-      certificationSlug: profile.certification_slug || null,
-      logo_certified: Boolean(profile.logo_certified),
-      logoCertified: Boolean(profile.logo_certified),
+      certification_slug: data.certification_slug || null,
+      certificationSlug: data.certification_slug || null,
+      logo_certified: Boolean(data.logo_certified),
+      logoCertified: Boolean(data.logo_certified),
       account_status: 'active',
       inactivity_level: 0,
-      last_active_at: profile.updated_at,
+      last_active_at: data.updated_at,
       stats: {
         followers: followersCount || 0,
         following: followingCount || 0,
-        posts: (posts || []).length,
+        posts: postsCount || 0,
         puurgas,
-        credits
-      }
-    };
-
-    console.log('Profile fetched with stats:', responseData.stats);
-
-    res.json(responseData);
+        credits,
+      },
+    });
   } catch (error) {
     console.error('Error fetching profile:', error);
     res.status(500).json({ error: 'Failed to fetch profile' });
@@ -320,148 +318,283 @@ router.put('/points', auth, async (req: AuthRequest, res) => {
   }
 });
 
-// Update user profile
+// Update user profile (PUT only — GET /profile never writes)
 router.put('/profile', auth, async (req: AuthRequest, res) => {
   try {
     const isSuperAdmin = req.user.role === 'super_admin' || req.user.role === 'superadmin';
-    const { targetId } = req.body;
-    const id = (isSuperAdmin && targetId) ? targetId : req.user.id;
+    const rawTargetId = typeof req.body?.targetId === 'string' ? req.body.targetId.trim() : '';
+    if (rawTargetId && !isSuperAdmin) {
+      return res.status(403).json({ error: 'Cannot update another user profile' });
+    }
+    if (rawTargetId && !uuidValidate(rawTargetId)) {
+      return res.status(400).json({ error: 'Invalid targetId' });
+    }
+    const id = isSuperAdmin && rawTargetId ? rawTargetId : req.user.id;
 
-    if (isSuperAdmin && targetId && targetId !== req.user.id) {
+    if (isSuperAdmin && rawTargetId && rawTargetId !== req.user.id) {
       await logSuperAdminAction({
         superadminId: req.user.id,
         action: 'UPDATE_PROFILE_BYPASS',
-        targetId: targetId,
+        targetId: rawTargetId,
         targetType: 'user',
-        details: { updated_fields: Object.keys(req.body).filter(k => k !== 'targetId') },
+        details: {
+          updated_fields: Object.keys(req.body || {}).filter(
+            (k) => !['targetId', 'role', 'id', 'credits', 'purga_points'].includes(k)
+          ),
+        },
         ipAddress: req.ip,
-        userAgent: req.headers['user-agent']
+        userAgent: req.headers['user-agent'],
       });
     }
-    const {
-      name,
-      username,
-      email,
-      bio,
-      location,
-      website,
-      occupation,
-      education,
-      relationship,
-      isPrivate,
-      hideFromSuggestions,
-      messageRequests,
-      showReadReceipts,
-      showOnlineStatus,
-      commentPrivacy,
-      storyPrivacy
-    } = req.body;
 
-    if (typeof bio === 'string' && bio.length > 300) {
-      return res.status(400).json({ error: 'Bio must be 300 characters or less' });
+    // Accept both frontend (`name`) and API/Postman (`full_name`) keys
+    const fullNameRaw =
+      req.body?.full_name !== undefined ? req.body.full_name : req.body?.name;
+    const fullName = cleanText(fullNameRaw, 100);
+    const usernameRaw = cleanText(req.body?.username, 30);
+    const usernameNorm =
+      usernameRaw !== undefined && usernameRaw !== ''
+        ? usernameRaw.toLowerCase()
+        : usernameRaw;
+    const emailRaw = cleanText(req.body?.email, 254);
+    const emailNorm =
+      emailRaw !== undefined && emailRaw !== ''
+        ? emailRaw.toLowerCase()
+        : emailRaw;
+    const bio = cleanText(req.body?.bio, 300);
+    const location = cleanText(req.body?.location, 120);
+    const website = cleanText(req.body?.website, 200);
+    const occupation = cleanText(req.body?.occupation, 120);
+    const education = cleanText(req.body?.education, 120);
+    const relationship = cleanText(req.body?.relationship, 60);
+
+    const textFields = [fullName, usernameNorm, emailNorm, bio, location, website, occupation, education, relationship]
+      .filter((v): v is string => typeof v === 'string' && v.length > 0);
+    for (const field of textFields) {
+      if (looksLikeSqlInjection(field)) {
+        return res.status(400).json({ error: 'Invalid characters in profile fields' });
+      }
     }
 
-    // Check if username is being changed and if it's already taken
-    if (username && username.trim().toLowerCase() !== req.user.username?.trim().toLowerCase()) {
+    // Ownership: non-admins can ONLY mutate their own row (ignore spoofed ids)
+    if (!isSuperAdmin && id !== req.user.id) {
+      return res.status(403).json({ error: 'Cannot update another user profile' });
+    }
+
+    const currentEmail = (req.user.email || '').trim().toLowerCase();
+    const emailChanging =
+      Boolean(emailNorm) && emailNorm !== currentEmail;
+
+    let identityDecision: Awaited<ReturnType<typeof evaluateIdentity>> | null = null;
+    if (
+      (fullName !== undefined && fullName !== '') ||
+      (usernameNorm !== undefined && usernameNorm !== '') ||
+      (emailNorm !== undefined && emailNorm !== '')
+    ) {
+      identityDecision = await evaluateIdentity({
+        fullName: fullName !== undefined && fullName !== '' ? fullName : undefined,
+        username: usernameNorm !== undefined && usernameNorm !== '' ? usernameNorm : undefined,
+        email: emailNorm !== undefined && emailNorm !== '' ? emailNorm : undefined,
+        checkEmailDns: Boolean(emailNorm),
+      });
+      await logIdentityDecision({
+        action: 'profile_update',
+        userId: id,
+        ip: req.ip,
+        decision: identityDecision,
+        payload: {
+          changed: {
+            fullName: fullName !== undefined,
+            username: usernameNorm !== undefined,
+            email: emailNorm !== undefined,
+          },
+        },
+      });
+      if (!identityDecision.accepted) {
+        return res.status(400).json({
+          error: identityDecision.message,
+          code: 'IDENTITY_REJECTED',
+          level: identityDecision.level,
+          suggestion: identityDecision.emailSuggestion || undefined,
+        });
+      }
+
+      // Name/username orange → ask for a clearer identity (avoid locking the account)
+      const nameField = identityDecision.fields.find(
+        (f) =>
+          (f.field === 'full_name' || f.field === 'username') && f.level === 'verify'
+      );
+      if (nameField && !emailChanging) {
+        return res.status(400).json({
+          error:
+            nameField.message ||
+            'Ce nom présente des caractéristiques inhabituelles. Veuillez en choisir un autre.',
+          code: 'IDENTITY_VERIFY',
+          level: 'verify',
+        });
+      }
+    }
+
+    // Partial update — only set fields that were actually sent
+    const updateData: Record<string, unknown> = { updated_at: new Date() };
+    if (fullName !== undefined) updateData.full_name = fullName;
+    if (usernameNorm !== undefined && usernameNorm !== '') {
+      updateData.username = usernameNorm;
+    }
+
+    // Any real email change requires OTP confirmation before activation
+    const emailNeedsOtp = emailChanging;
+
+    if (emailNorm !== undefined && emailNorm !== '' && !emailNeedsOtp) {
+      // Same email resent — keep verified status
+      updateData.email = emailNorm;
+    }
+    if (bio !== undefined) updateData.bio = bio;
+    if (location !== undefined) updateData.location = location;
+    if (website !== undefined) updateData.website = website;
+    if (occupation !== undefined) updateData.occupation = occupation;
+    if (education !== undefined) updateData.education = education;
+    if (relationship !== undefined) updateData.relationship = relationship;
+
+    if (typeof req.body?.isPrivate === 'boolean') updateData.is_private = req.body.isPrivate;
+    if (typeof req.body?.hideFromSuggestions === 'boolean') {
+      updateData.hide_from_suggestions = req.body.hideFromSuggestions;
+    }
+    if (typeof req.body?.messageRequests === 'string') {
+      updateData.message_requests = req.body.messageRequests;
+    }
+    if (typeof req.body?.showReadReceipts === 'boolean') {
+      updateData.show_read_receipts = req.body.showReadReceipts;
+    }
+    if (typeof req.body?.showOnlineStatus === 'boolean') {
+      updateData.show_online_status = req.body.showOnlineStatus;
+    }
+    if (typeof req.body?.commentPrivacy === 'string') {
+      updateData.comment_privacy = req.body.commentPrivacy;
+    }
+    if (typeof req.body?.storyPrivacy === 'string') {
+      updateData.story_privacy = req.body.storyPrivacy;
+    }
+
+    // Never mass-assign privileged columns from the client
+    for (const banned of [
+      'role',
+      'id',
+      'credits',
+      'purga_points',
+      'is_blocked',
+      'is_ghost',
+      'ghosted_at',
+      'certification_slug',
+      'logo_certified',
+      'posts_count',
+      'purge_count',
+    ]) {
+      delete (updateData as any)[banned];
+    }
+
+    if (
+      updateData.username &&
+      String(updateData.username) !== req.user.username?.trim().toLowerCase()
+    ) {
       const existingUsername = await Profile.findOne({
         where: {
-          username: username.trim().toLowerCase(),
-          id: { [require('sequelize').Op.ne]: id }
-        }
+          username: updateData.username as string,
+          id: { [Op.ne]: id },
+        },
       });
-
       if (existingUsername) {
         return res.status(400).json({ error: 'Username already taken' });
       }
     }
 
-    // Update profile using Sequelize
-    const profile = await Profile.findByPk(id);
+    const emailToCheck = emailNeedsOtp
+      ? emailNorm!
+      : updateData.email
+        ? String(updateData.email).toLowerCase()
+        : null;
+    if (emailToCheck && emailToCheck !== currentEmail) {
+      const [takenProfile, takenUser] = await Promise.all([
+        Profile.findOne({
+          where: { email: emailToCheck, id: { [Op.ne]: id } },
+        }),
+        User.findOne({
+          where: { email: emailToCheck, id: { [Op.ne]: id } },
+        }),
+      ]);
+      if (takenProfile || takenUser) {
+        return res.status(400).json({ error: 'Email already in use' });
+      }
+    }
 
-    if (!profile) {
-      // Create profile if it doesn't exist
-      const newProfile = await Profile.create({
-        id,
-        full_name: name,
-        username: username?.trim().toLowerCase(),
-        email: email || req.user.email,
-        bio: typeof bio === 'string' ? bio.slice(0, 300) : bio,
-        location,
-        website,
-        occupation,
-        education,
-        relationship,
-        is_private: isPrivate,
-        hide_from_suggestions: hideFromSuggestions,
-        message_requests: messageRequests,
-        show_read_receipts: showReadReceipts,
-        show_online_status: showOnlineStatus,
-        comment_privacy: commentPrivacy,
-        story_privacy: storyPrivacy,
-        created_at: new Date(),
-        updated_at: new Date()
-      } as any);
-
-      const data = (newProfile as any).toJSON();
-      return res.json({
-        ...data,
-        name: data.full_name,
-        avatar: normalizeImageUrl(data.avatar_url),
-        avatar_url: normalizeImageUrl(data.avatar_url),
-        coverPhoto: normalizeImageUrl(data.cover_photo),
-        cover_photo: normalizeImageUrl(data.cover_photo),
-        email: email || req.user.email
+    if (emailNeedsOtp && emailNorm) {
+      const otp = await createEmailVerification(id, emailNorm);
+      // Apply non-email fields only — email stays pending until OTP verified
+      let profile = await Profile.findByPk(id);
+      if (profile) {
+        const { email: _e, email_verified: _ev, identity_status: _is, ...rest } = updateData as any;
+        await profile.update(rest);
+      }
+      invalidateAuthCacheForUser(id);
+      invalidateAuthCacheToken(req.headers.authorization);
+      return res.status(202).json({
+        message:
+          'Cette adresse e-mail nécessite une confirmation avant l’activation du compte.',
+        requiresVerification: true,
+        code: 'EMAIL_VERIFICATION_REQUIRED',
+        expiresAt: otp.expiresAt,
+        debugCode: otp.code,
+        suggestion: identityDecision?.emailSuggestion,
       });
     }
 
-    const updateData: any = {
-      full_name: name,
-      bio: typeof bio === 'string' ? bio.slice(0, 300) : bio,
-      location,
-      website,
-      occupation,
-      education,
-      relationship,
-      is_private: isPrivate,
-      hide_from_suggestions: hideFromSuggestions,
-      message_requests: messageRequests,
-      show_read_receipts: showReadReceipts,
-      show_online_status: showOnlineStatus,
-      comment_privacy: commentPrivacy,
-      story_privacy: storyPrivacy,
-      updated_at: new Date(),
-    };
-
-    if (username) {
-      updateData.username = username.trim().toLowerCase();
+    let profile = await Profile.findByPk(id);
+    if (!profile) {
+      profile = await Profile.create({
+        id,
+        full_name: (updateData.full_name as string) || req.user.full_name,
+        username:
+          (updateData.username as string) ||
+          req.user.username?.toLowerCase() ||
+          `user_${id.slice(0, 8)}`,
+        email: (updateData.email as string) || req.user.email,
+        ...updateData,
+        created_at: new Date(),
+      } as any);
+    } else {
+      await profile.update(updateData);
     }
 
-    await profile.update(updateData);
-
-    // Also update users table
+    // Keep users table in sync (parameterized Sequelize update)
     try {
-      const { User } = require('../models');
-      const userUpdate: any = {};
-      if (name) userUpdate.name = name;
-      if (username) userUpdate.username = username.trim().toLowerCase();
-      if (email) userUpdate.email = email;
-      await User.update(userUpdate, { where: { id } });
+      const userUpdate: Record<string, unknown> = {};
+      if (updateData.full_name !== undefined) userUpdate.name = updateData.full_name;
+      if (updateData.username !== undefined) userUpdate.username = updateData.username;
+      if (updateData.email !== undefined) userUpdate.email = updateData.email;
+      if (Object.keys(userUpdate).length) {
+        await User.update(userUpdate, { where: { id } });
+      }
     } catch {
       // non-fatal
     }
 
-    const data = (profile as any).toJSON();
-    const responseData = {
+    // Invalidate auth cache so GET immediately reflects DB
+    invalidateAuthCacheForUser(id);
+    invalidateAuthCacheToken(req.headers.authorization);
+
+    const fresh = await Profile.findByPk(id);
+    const data = (fresh as any)?.toJSON?.() || (profile as any).toJSON();
+    res.json({
       ...data,
+      full_name: data.full_name,
       name: data.full_name,
+      username: data.username,
+      email: data.email || req.user.email,
       avatar: normalizeImageUrl(data.avatar_url),
       avatar_url: normalizeImageUrl(data.avatar_url),
       coverPhoto: normalizeImageUrl(data.cover_photo),
       cover_photo: normalizeImageUrl(data.cover_photo),
-      email: email || req.user.email
-    };
-
-    res.json(responseData);
+    });
   } catch (error) {
     console.error('Error updating profile:', error);
     res.status(500).json({ error: 'Failed to update profile' });
@@ -504,12 +637,12 @@ router.put('/profile/avatar', auth, upload.single('avatar'), async (req: AuthReq
     // Also try to update users table
     try {
       const { User } = require('../models');
-      await User.update({ avatar_url: publicUrl }, { where: { id } });
+      await User.update({ avatar: publicUrl } as any, { where: { id } });
     } catch {
       // non-fatal
     }
 
-    res.json({ avatar: publicUrl });
+    res.json({ avatar: publicUrl, avatar_url: publicUrl });
   } catch (error) {
     console.error('Error uploading avatar:', error);
     res.status(500).json({ error: 'Failed to upload avatar' });
@@ -974,24 +1107,24 @@ router.post('/:id/purge', auth, validateNotGhosted, async (req: AuthRequest, res
       return res.status(403).json({ error: 'Cannot purge yourself' });
     }
 
-    // Check if user already purged this person by checking notifications using Sequelize
-    const Notification = (await import('../models')).Notification;
+    // Ledger of user-purges in notifications (Postgres)
+    const { Notification } = await import('../models');
     const existingPurge = await Notification.findOne({
       where: {
         type: 'purge',
         sender_id: purgerId,
-        receiver_id: targetUserId
-      }
+        receiver_id: targetUserId,
+      },
     });
 
     if (existingPurge) {
-      return res.status(400).json({ error: 'Already purged this user' });
+      return res.status(400).json({ error: 'Already purged this user', code: 'ALREADY_PURGED' });
     }
 
-    // Get current purge count of target user using Sequelize
+    // Get current purge count of target user (include id for Sequelize updates)
     const profile = await Profile.findOne({
       where: { id: targetUserId },
-      attributes: ['purge_count', 'is_ghost']
+      attributes: ['id', 'purge_count', 'is_ghost'],
     });
 
     if (!profile) {
@@ -1001,21 +1134,38 @@ router.post('/:id/purge', auth, validateNotGhosted, async (req: AuthRequest, res
     const newPurgeCount = (profile.purge_count || 0) + 1;
     const becomesGhost = newPurgeCount >= PURGE_THRESHOLD && !profile.is_ghost;
 
-    // Update profile
-    const updatePayload: any = { purge_count: newPurgeCount };
+    const updatePayload: Record<string, unknown> = { purge_count: newPurgeCount };
     if (becomesGhost) {
       updatePayload.is_ghost = true;
       updatePayload.ghosted_at = new Date();
     }
 
-    await profile.update(updatePayload);
+    await Profile.update(updatePayload, { where: { id: targetUserId } });
 
-    // Create a notification for the purge action (serves as ledger)
-    await createNotification({
-      type: 'purge',
-      senderId: purgerId,
-      receiverId: targetUserId
-    });
+    // Persist purge ledger in Postgres (NotificationService still uses Supabase noop in local mode)
+    try {
+      await Notification.create({
+        type: 'purge',
+        sender_id: purgerId,
+        receiver_id: targetUserId,
+        title: 'User Purged',
+        message: 'You received a purge',
+        read: false,
+        is_read: false,
+      } as any);
+    } catch (ledgerErr) {
+      console.warn('Purge ledger notification failed (non-fatal):', ledgerErr);
+    }
+    // Best-effort realtime/preference-aware notification
+    try {
+      await createNotification({
+        type: 'purge',
+        senderId: purgerId,
+        receiverId: targetUserId,
+      });
+    } catch {
+      /* ignore */
+    }
 
     if (becomesGhost) {
       // Award 300 credits to purger for ghosting a user

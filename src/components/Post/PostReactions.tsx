@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { SmilePlus } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -12,147 +12,284 @@ interface PostReactionsProps {
   onReactionChange?: (reactions: { [key: string]: ReactionCount }) => void;
 }
 
+const QUICK_LIKE = 'heart';
+
+/** Flexible picker — maps emoji ↔ API slug */
 const REACTIONS = [
   { emoji: '❤️', name: 'heart', label: 'Love' },
   { emoji: '👍', name: 'thumbsup', label: 'Like' },
   { emoji: '🔥', name: 'fire', label: 'Fire' },
   { emoji: '😂', name: 'joy', label: 'Haha' },
   { emoji: '🎉', name: 'party', label: 'Celebrate' },
-  { emoji: '😮', name: 'wow', label: 'Wow' }
+  { emoji: '😮', name: 'wow', label: 'Wow' },
+  { emoji: '😢', name: 'sad', label: 'Sad' },
+  { emoji: '😡', name: 'angry', label: 'Angry' },
+  { emoji: '👏', name: 'clap', label: 'Clap' },
+  { emoji: '💯', name: 'hundred', label: '100' },
+  { emoji: '⭐', name: 'star', label: 'Star' },
+  { emoji: '🌀', name: 'puurga', label: 'Puurga' },
 ];
+
+const EMOJI_BY_NAME = Object.fromEntries(REACTIONS.map((r) => [r.name, r.emoji]));
+
+function emojiFor(type: string): string {
+  return EMOJI_BY_NAME[type] || '✨';
+}
+
+function findMine(
+  reactions: { [key: string]: ReactionCount },
+  userId?: string | null
+): string | null {
+  if (!userId) return null;
+  for (const [type, data] of Object.entries(reactions || {})) {
+    if (data?.users?.some((u) => u.id === userId)) return type;
+  }
+  return null;
+}
+
+/** Keep only one reaction entry for the current user across all types */
+function withExclusiveMine(
+  reactions: { [key: string]: ReactionCount },
+  userId: string,
+  nextType: string | null,
+  me: { id: string; name: string; username: string; avatar: string }
+): { [key: string]: ReactionCount } {
+  const out: { [key: string]: ReactionCount } = {};
+
+  for (const [type, data] of Object.entries(reactions || {})) {
+    const users = (data.users || []).filter((u) => u.id !== userId);
+    if (users.length > 0) {
+      out[type] = { count: users.length, users };
+    }
+  }
+
+  if (nextType) {
+    const existing = out[nextType] || { count: 0, users: [] };
+    out[nextType] = {
+      count: existing.count + 1,
+      users: [...existing.users, me],
+    };
+  }
+
+  return out;
+}
 
 const PostReactions: React.FC<PostReactionsProps> = ({
   postId,
   initialReactions,
-  onReactionChange
+  onReactionChange,
 }) => {
   const { user } = useUser();
   const [showPicker, setShowPicker] = useState(false);
-  const [reactions, setReactions] = useState<{ [key: string]: ReactionCount }>(initialReactions || {});
+  const [reactions, setReactions] = useState<{ [key: string]: ReactionCount }>(
+    initialReactions || {}
+  );
   const [isLoading, setIsLoading] = useState(false);
-  const [userReaction, setUserReaction] = useState<string | null>(null);
+  const [userReaction, setUserReaction] = useState<string | null>(
+    findMine(initialReactions || {}, user?.id)
+  );
+  const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
 
-  // Find user's current reaction
+  const reactionsSyncKey = `${postId}:${JSON.stringify(initialReactions || {})}`;
   useEffect(() => {
-    if (!user) return;
+    const next = initialReactions || {};
+    setReactions(next);
+    setUserReaction(findMine(next, user?.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reactionsSyncKey, user?.id]);
 
-    for (const [type, data] of Object.entries(reactions)) {
-      if (data.users.some(u => u.id === user.id)) {
-        setUserReaction(type);
-        return;
-      }
-    }
-    setUserReaction(null);
-  }, [reactions, user]);
+  useEffect(() => {
+    return () => {
+      if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    };
+  }, []);
+
+  const me = {
+    id: user?.id || '',
+    name: user?.name || '',
+    username: user?.username || '',
+    avatar: user?.avatar || '',
+  };
 
   const handleReaction = async (type: string) => {
-    if (isLoading) return;
+    if (isLoading || !user?.id) return;
 
     setIsLoading(true);
+    const prevReactions = reactions;
+    const prevMine = userReaction;
+    const nextMine = prevMine === type ? null : type;
+    const optimistic = withExclusiveMine(reactions, user.id, nextMine, me);
+
+    setReactions(optimistic);
+    setUserReaction(nextMine);
+    onReactionChange?.(optimistic);
+    setShowPicker(false);
+
     try {
       const response = await api.post(`/posts/${postId}/react`, { type });
-      setReactions(response.data);
-      onReactionChange?.(response.data);
-      setShowPicker(false);
-
-      // Update user's reaction
-      if (user) {
-        for (const [reactionType, data] of Object.entries(response.data as { [key: string]: ReactionCount })) {
-          if (data.users.some((u: any) => u.id === user.id)) {
-            setUserReaction(reactionType);
-            return;
-          }
-        }
-        setUserReaction(null);
-      }
-    } catch {
-      toast.error('Failed to add reaction');
+      const server = (response.data || {}) as { [key: string]: ReactionCount };
+      const mine = findMine(server, user.id);
+      const cleaned = withExclusiveMine(server, user.id, mine, me);
+      setReactions(cleaned);
+      setUserReaction(mine);
+      onReactionChange?.(cleaned);
+    } catch (err: any) {
+      setReactions(prevReactions);
+      setUserReaction(prevMine);
+      onReactionChange?.(prevReactions);
+      toast.error(err?.response?.data?.error || 'Failed to add reaction');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const getTotalReactions = () => {
-    return Object.values(reactions).reduce((sum, reaction) => sum + reaction.count, 0);
+  /** One-tap like: heart on / heart off. Long-press opens full picker. */
+  const handleMainClick = () => {
+    if (longPressFired.current) {
+      longPressFired.current = false;
+      return;
+    }
+    if (!user?.id || isLoading) return;
+    if (userReaction) {
+      void handleReaction(userReaction);
+    } else {
+      void handleReaction(QUICK_LIKE);
+    }
   };
 
-  const getUserReactionEmoji = () => {
-    if (!userReaction) return null;
-    return REACTIONS.find(r => r.name === userReaction)?.emoji;
+  const clearLongPress = () => {
+    if (longPressTimer.current) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
   };
 
-  const getUserReactionCount = () => {
-    if (!userReaction || !reactions[userReaction]) return 0;
-    return reactions[userReaction].count;
+  const startLongPress = () => {
+    clearLongPress();
+    longPressFired.current = false;
+    longPressTimer.current = window.setTimeout(() => {
+      longPressFired.current = true;
+      setShowPicker(true);
+    }, 420);
   };
+
+  const total = Object.values(reactions).reduce((sum, r) => sum + (r?.count || 0), 0);
+  const mineEmoji = emojiFor(userReaction || '');
+  const mineCount = userReaction && reactions[userReaction] ? reactions[userReaction].count : 0;
+
+  const summary = Object.entries(reactions)
+    .filter(([, data]) => (data?.count || 0) > 0)
+    .sort((a, b) => (b[1].count || 0) - (a[1].count || 0));
 
   return (
     <div className="relative">
-      {/* Main Reaction Button */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1">
         <motion.button
+          type="button"
           whileTap={{ scale: 0.95 }}
-          onClick={() => setShowPicker(!showPicker)}
-          className={`flex items-center gap-1 transition-colors ${userReaction
-              ? 'text-foreground'
-              : 'text-muted hover:text-foreground'
-            }`}
+          onClick={handleMainClick}
+          onPointerDown={startLongPress}
+          onPointerUp={clearLongPress}
+          onPointerLeave={clearLongPress}
+          onPointerCancel={clearLongPress}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setShowPicker(true);
+          }}
+          aria-label={userReaction ? 'Unlike' : 'Like'}
+          aria-pressed={Boolean(userReaction)}
+          disabled={isLoading || !user?.id}
+          className={`h-9 px-3 flex items-center gap-1.5 rounded-full transition-colors ${
+            userReaction
+              ? 'text-foreground bg-accent/10'
+              : 'text-muted hover:text-foreground hover:bg-card-hover'
+          }`}
         >
           {userReaction ? (
             <>
-              <span className="text-sm">{getUserReactionEmoji()}</span>
-              <span className="text-xs">{getUserReactionCount()}</span>
+              <span className="text-[18px] leading-none">{mineEmoji}</span>
+              {mineCount > 0 && (
+                <span className="text-[12.5px] font-medium tabular-nums">{mineCount}</span>
+              )}
             </>
           ) : (
             <>
-              <SmilePlus size={16} />
-              {getTotalReactions() > 0 && (
-                <span className="text-xs">{getTotalReactions()}</span>
+              <span className="text-[17px] leading-none opacity-90">🤍</span>
+              {total > 0 && (
+                <span className="text-[12.5px] font-medium tabular-nums">{total}</span>
               )}
             </>
           )}
         </motion.button>
+
+        {/* Flexible summary chips — any reaction type present */}
+        {summary.length > 0 && (
+          <div className="flex flex-wrap items-center gap-0.5 max-w-full">
+            {summary.slice(0, 6).map(([type, data]) => (
+              <button
+                key={type}
+                type="button"
+                disabled={isLoading || !user?.id}
+                onClick={() => void handleReaction(type)}
+                title={type}
+                className={`h-8 px-2 inline-flex items-center gap-1 rounded-full border text-[11px] tabular-nums transition-colors ${
+                  userReaction === type
+                    ? 'border-accent/40 bg-accent/15 text-foreground'
+                    : 'border-border/70 bg-card/60 text-muted hover:text-foreground hover:bg-card-hover'
+                }`}
+              >
+                <span className="text-sm leading-none">{emojiFor(type)}</span>
+                <span>{data.count}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.95 }}
+          onClick={() => setShowPicker((v) => !v)}
+          aria-label="More reactions"
+          aria-expanded={showPicker}
+          className="h-9 w-9 flex items-center justify-center rounded-full text-muted hover:text-foreground hover:bg-card-hover transition-colors"
+        >
+          <SmilePlus size={18} />
+        </motion.button>
       </div>
 
-      {/* Reaction Picker */}
       <AnimatePresence>
         {showPicker && (
           <>
-            {/* Backdrop to close picker */}
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setShowPicker(false)}
-            />
+            <div className="fixed inset-0 z-40" onClick={() => setShowPicker(false)} />
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="absolute bottom-full left-0 mb-2 p-1.5 sm:p-2 bg-card rounded-lg shadow-lg z-modal flex gap-0.5 sm:gap-1 border border-border"
+              exit={{ opacity: 0, scale: 0.95, y: 8 }}
+              className="absolute bottom-full left-0 mb-2 z-modal flex flex-wrap items-center gap-0.5 max-w-[min(92vw,320px)] rounded-2xl border border-border bg-card p-1.5 shadow-lg"
             >
               {REACTIONS.map((reaction) => {
-                const reactionData = reactions[reaction.name];
-                const count = reactionData?.count || 0;
-                const isUserReaction = userReaction === reaction.name;
-
+                const isActive = userReaction === reaction.name;
                 return (
                   <motion.button
                     key={reaction.name}
-                    whileHover={{ scale: 1.2 }}
+                    type="button"
+                    whileHover={{ scale: 1.15 }}
                     whileTap={{ scale: 0.9 }}
-                    onClick={() => handleReaction(reaction.name)}
-                    className={`p-1.5 sm:p-2 hover:bg-card-hover rounded-full transition-colors relative group ${isUserReaction ? 'bg-accent/20' : ''
-                      }`}
                     disabled={isLoading}
+                    title={reaction.label}
+                    aria-label={reaction.label}
+                    aria-pressed={isActive}
+                    onClick={() => handleReaction(reaction.name)}
+                    className={`relative flex h-9 w-9 items-center justify-center rounded-full transition-colors ${
+                      isActive
+                        ? 'bg-accent/25 ring-2 ring-accent/50'
+                        : 'hover:bg-card-hover'
+                    }`}
                   >
-                    <span className="text-sm">{reaction.emoji}</span>
-                    {count > 0 && (
-                      <span className="absolute -top-1 -right-1 bg-accent text-background text-[9px] rounded-full w-3.5 h-3.5 flex items-center justify-center">
-                        {count}
-                      </span>
-                    )}
-                      <div className="absolute bottom-full left-1/2 transform -translate-x-1/2 mb-1 px-2 py-0.5 bg-foreground/90 rounded text-xs text-background whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity">
-                      {reaction.label}
-                    </div>
+                    <span className={`text-[18px] leading-none ${isActive ? '' : 'opacity-90'}`}>
+                      {reaction.emoji}
+                    </span>
                   </motion.button>
                 );
               })}

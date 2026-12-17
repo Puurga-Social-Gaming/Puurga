@@ -8,6 +8,7 @@ import api from '../../lib/axios';
 import { useUser } from '../../context/UserContext';
 import Avatar from '../../components/Avatar';
 import ProfileLink from '../Profile/ProfileLink';
+import CertifiedName from '../Profile/CertifiedName';
 import InlineTranslate from '../InlineTranslate';
 import PurgeIcon from '../Icons/PurgeIcon';
 
@@ -28,6 +29,10 @@ export interface CommentData {
     name: string;
     username: string;
     avatar: string;
+    certificationSlug?: string | null;
+    certification_slug?: string | null;
+    logoCertified?: boolean;
+    logo_certified?: boolean;
   };
 }
 
@@ -103,7 +108,7 @@ const Comment: React.FC<CommentProps> = ({
   };
 
   const handleDelete = async () => {
-    if (!window.confirm(t('comments.deleteConfirm', 'Delete this comment?'))) return;
+    // no browser confirm
     try {
       setIsDeleting(true);
       await api.delete(`/comments/${comment.id}`);
@@ -226,7 +231,7 @@ const Comment: React.FC<CommentProps> = ({
               <button
                 type="button"
                 onClick={handleEdit}
-                className="px-3 py-1 text-xs bg-accent text-black rounded-md font-medium"
+                className="px-3 py-1 text-xs bg-foreground text-background rounded-md font-medium"
               >
                 {t('common.save', 'Save')}
               </button>
@@ -247,14 +252,14 @@ const Comment: React.FC<CommentProps> = ({
                   <span>{t('comments.replyLabel', 'Reply')}</span>
                 </div>
               )}
-              <ProfileLink
+              <CertifiedName
+                name={comment.user.name}
                 username={comment.user.username}
-                className={`font-semibold text-foreground hover:text-accent ${
+                user={comment.user}
+                nameClassName={`font-semibold text-foreground ${
                   isSecondary ? 'text-[12px]' : 'text-[13px]'
                 }`}
-              >
-                {comment.user.name}
-              </ProfileLink>
+              />
               <div className="mt-0.5">
                 <InlineTranslate
                   content={comment.content}
@@ -284,7 +289,7 @@ const Comment: React.FC<CommentProps> = ({
                   likedByMe ? 'text-red-400' : 'text-muted hover:text-red-400'
                 }`}
               >
-                <Heart size={13} className={likedByMe ? 'fill-current' : ''} strokeWidth={2} />
+                <Heart size={16} className={likedByMe ? 'fill-current' : ''} strokeWidth={2} />
                 {likes > 0 && <span>{likes}</span>}
               </button>
 
@@ -293,24 +298,30 @@ const Comment: React.FC<CommentProps> = ({
                 onClick={() => setShowReply((v) => !v)}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted hover:text-accent transition-colors"
               >
-                <MessageCircle size={12} />
+                <MessageCircle size={15} />
                 {t('comments.reply', 'Reply')}
               </button>
 
-              {!isCommentOwner && (
-                <button
-                  type="button"
-                  onClick={handlePurge}
-                  disabled={purging}
-                  title={t('comments.purge', 'Purge')}
-                  className={`inline-flex items-center gap-1 text-[11px] font-semibold transition-colors ${
-                    purgedByMe ? 'text-accent' : 'text-muted hover:text-red-400'
-                  }`}
-                >
-                  <PurgeIcon size={13} className={purgedByMe ? '' : 'grayscale'} />
-                  {purges > 0 && <span>{purges}</span>}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handlePurge}
+                disabled={purging || isCommentOwner || purgedByMe}
+                title={
+                  isCommentOwner
+                    ? t('comments.cannotPurgeOwn', 'You cannot purge your own comment')
+                    : t('comments.purge', 'Purge')
+                }
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold transition-colors ${
+                  purgedByMe
+                    ? 'text-accent'
+                    : isCommentOwner
+                      ? 'text-muted opacity-70 cursor-default'
+                      : 'text-muted hover:text-red-400'
+                }`}
+              >
+                <PurgeIcon size={16} />
+                {purges > 0 && <span>{purges}</span>}
+              </button>
 
               {isCommentOwner && (
                 <>
@@ -351,7 +362,7 @@ const Comment: React.FC<CommentProps> = ({
                 <button
                   type="submit"
                   disabled={!replyText.trim() || replying}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-full bg-accent text-black disabled:opacity-40"
+                  className="px-3 py-1.5 text-xs font-semibold rounded-full bg-foreground text-background disabled:opacity-40"
                 >
                   {replying ? '…' : t('comments.reply', 'Reply')}
                 </button>

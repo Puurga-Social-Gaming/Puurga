@@ -36,7 +36,7 @@ const getNotificationIcon = (type: string) => {
     follow_accepted: <UserCheck className="w-4 h-4 text-green-500" />,
     share: <Share2 className="w-4 h-4 text-green-400" />,
     profile_visit: <Eye className="w-4 h-4 text-gray-400" />,
-    message: <MessageSquare className="w-4 h-4 text-purple-500" />,
+    message: <MessageSquare className="w-4 h-4 text-blue-500" />,
     friend_request: <UserPlus className="w-4 h-4 text-blue-500" />,
     friend_request_accepted: <UserCheck className="w-4 h-4 text-green-500" />,
     redemption: <Star className="w-4 h-4 text-yellow-400" />,
@@ -129,7 +129,7 @@ export const LiveNotificationToast: React.FC<LiveNotificationToastProps> = ({
               </button>
               <button
                 onClick={() => onAction('decline')}
-                className="px-3 py-1 bg-accent text-black text-xs rounded-md hover:opacity-90 transition-colors"
+                className="px-3 py-1 bg-foreground text-background text-xs rounded-md hover:opacity-90 transition-colors"
               >
                 Decline
               </button>
@@ -139,7 +139,7 @@ export const LiveNotificationToast: React.FC<LiveNotificationToastProps> = ({
           {['like', 'comment', 'mention', 'share'].includes(notification.type) && onAction && (
             <button
               onClick={() => onAction('view')}
-              className="px-3 py-1 bg-accent hover:opacity-90 text-black text-xs rounded-md transition-colors"
+              className="px-3 py-1 bg-foreground hover:opacity-90 text-background text-xs rounded-md transition-colors"
             >
               View Post
             </button>

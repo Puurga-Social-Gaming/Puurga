@@ -12,7 +12,7 @@ const PurgaRiftGame = React.lazy(() => import('../../../games/purga-rift'));
 
 const GameLoadingFallback: React.FC = () => (
   <div className="flex min-h-screen items-center justify-center bg-neutral-950">
-    <div className="flex flex-col items-center gap-3 text-violet-400">
+    <div className="flex flex-col items-center gap-3 text-blue-400">
       <Loader2 className="h-10 w-10 animate-spin" />
       <p className="text-sm font-mono tracking-widest">OPENING RIFT...</p>
     </div>

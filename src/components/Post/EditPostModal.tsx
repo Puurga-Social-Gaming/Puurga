@@ -121,7 +121,7 @@ const EditPostModal: React.FC<EditPostModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || !content.trim() || !isEdited}
-                className="px-4 py-1.5 text-sm font-medium bg-accent text-black rounded-lg disabled:opacity-40"
+                className="px-4 py-1.5 text-sm font-medium bg-foreground text-background rounded-lg disabled:opacity-40"
               >
                 {isSaving ? 'Saving…' : 'Save'}
               </button>

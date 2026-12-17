@@ -60,6 +60,7 @@ interface AdminStats {
   totalPosts: number;
   totalPurges: number;
   newUsersToday: number;
+  certifiedUsers?: number;
   postsPerDay: { date: string; count: number }[];
   health: string;
 }
@@ -130,6 +131,7 @@ const UserDetailsModal = ({ user, onClose, onUpdate, onResetPassword, onDelete }
   const [newPassword, setNewPassword] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
 
   const userPoints = Number(user.purga_points ?? user.credits ?? 0);
   const userPosts = Number(user.posts_count || 0);
@@ -159,9 +161,8 @@ const UserDetailsModal = ({ user, onClose, onUpdate, onResetPassword, onDelete }
   };
 
   const handleDelete = async () => {
-    const confirmText = prompt(`Type "${user.username}" to confirm permanent deletion of this account.`);
-    if (confirmText !== user.username) {
-      if (confirmText !== null) toast.error('Confirmation failed');
+    if (deleteConfirmInput.trim() !== user.username) {
+      toast.error(`Type @${user.username} exactly to confirm deletion`);
       return;
     }
     
@@ -359,7 +360,7 @@ const UserDetailsModal = ({ user, onClose, onUpdate, onResetPassword, onDelete }
             <button
               onClick={handleSave}
               disabled={isSaving}
-              className="w-full bg-accent hover:opacity-90 text-black py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-theme-button disabled:opacity-50 text-sm"
+              className="w-full bg-foreground hover:opacity-90 text-background py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-theme-button disabled:opacity-50 text-sm"
             >
               {isSaving ? <RefreshCcw className="animate-spin" size={16} /> : <Save size={16} />}
               Save Changes
@@ -422,9 +423,16 @@ const UserDetailsModal = ({ user, onClose, onUpdate, onResetPassword, onDelete }
                 <p className="text-xs text-muted-light leading-relaxed">
                   Permanently delete this user from the Puurga network. This action cannot be reversed.
                 </p>
+                <input
+                  type="text"
+                  value={deleteConfirmInput}
+                  onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                  placeholder={`Type ${user.username} to confirm`}
+                  className="w-full bg-input/50 border border-red-500/30 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-red-500/40"
+                />
                 <button
                   onClick={handleDelete}
-                  disabled={isSaving}
+                  disabled={isSaving || deleteConfirmInput.trim() !== user.username}
                   className="w-full bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white border border-red-500/30 py-2.5 rounded-xl font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50 text-sm"
                 >
                   {isSaving ? <RefreshCcw className="animate-spin" size={16} /> : <X size={16} />}
@@ -473,10 +481,26 @@ const SuperAdmin: React.FC = () => {
   const [totalSystemPages, setTotalSystemPages] = useState(1);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [certRequests, setCertRequests] = useState<any[]>([]);
+  const [certifiedUsers, setCertifiedUsers] = useState<UserAdminInfo[]>([]);
   const [certRequestsLoading, setCertRequestsLoading] = useState(false);
   const [reviewingCertId, setReviewingCertId] = useState<string | null>(null);
   const [certPricing, setCertPricing] = useState<any[]>([]);
   const [pricingSaving, setPricingSaving] = useState(false);
+  const [stackViewer, setStackViewer] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    body: string;
+    confirmLabel?: string;
+    onConfirm: () => void | Promise<void>;
+  } | null>(null);
+  const [warnDialog, setWarnDialog] = useState<{
+    user: UserAdminInfo;
+    message: string;
+  } | null>(null);
+  const [bulkPasswordDialog, setBulkPasswordDialog] = useState(false);
+  const [bulkPasswordValue, setBulkPasswordValue] = useState('');
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState('');
+  const [showBulkDeleteDialog, setShowBulkDeleteDialog] = useState(false);
   const limit = 25;
 
   useEffect(() => {
@@ -549,17 +573,20 @@ const SuperAdmin: React.FC = () => {
   const fetchCertRequests = useCallback(async () => {
     try {
       setCertRequestsLoading(true);
-      const [reqRes, priceRes] = await Promise.all([
+      const [reqRes, priceRes, grantedRes] = await Promise.all([
         api.get('/admin/certification-requests'),
         api.get('/admin/certification-pricing'),
+        api.get('/admin/certified-users'),
       ]);
       setCertRequests(reqRes.data.requests || []);
       setCertPricing(priceRes.data.pricing || []);
+      setCertifiedUsers(grantedRes.data.users || []);
     } catch (error: any) {
       const msg =
         error?.response?.data?.error || 'Failed to load certification requests';
       toast.error(msg);
       setCertRequests([]);
+      setCertifiedUsers([]);
     } finally {
       setCertRequestsLoading(false);
       setLoading(false);
@@ -603,6 +630,7 @@ const SuperAdmin: React.FC = () => {
       setLoading(false);
     } else if (activeTab === 'certs') {
       fetchCertRequests();
+      api.get('/admin/stats').then((r) => setStats(r.data)).catch(() => undefined);
     }
   }, [fetchData, fetchLogs, fetchSystemLogs, fetchCertRequests, activeTab]);
 
@@ -630,15 +658,9 @@ const SuperAdmin: React.FC = () => {
 
   const handleReviewCertRequest = async (
     id: string,
-    action: 'approve' | 'reject'
+    action: 'approve' | 'reject',
+    admin_note?: string
   ) => {
-    let admin_note: string | undefined;
-    if (action === 'reject') {
-      const note = window.prompt('Optional note for the user (reason):');
-      if (note === null) return;
-      admin_note = note.trim() || undefined;
-    }
-
     setReviewingCertId(id);
     try {
       await api.post(`/admin/certification-requests/${id}/review`, {
@@ -679,52 +701,63 @@ const SuperAdmin: React.FC = () => {
     }
   };
 
-  const handleGhostToggle = async (user: UserAdminInfo) => {
+  const handleGhostToggle = (user: UserAdminInfo) => {
     const action = user.is_ghost ? 'unghost' : 'ghost';
-    const confirm = window.confirm(`Are you sure you want to ${action} ${user.username}?`);
-    if (!confirm) return;
-
-    try {
-      await api.put(`/admin/users/${user.id}`, { is_ghost: !user.is_ghost });
-      toast.success(`User ${action}ed successfully`);
-      fetchData();
-    } catch (error: any) {
-      toast.error(`Failed to ${action} user`);
-    }
+    setConfirmDialog({
+      title: `${action === 'ghost' ? 'Ghost' : 'Unghost'} user`,
+      body: `Confirm ${action} for @${user.username}?`,
+      confirmLabel: action === 'ghost' ? 'Ghost' : 'Unghost',
+      onConfirm: async () => {
+        try {
+          await api.put(`/admin/users/${user.id}`, { is_ghost: !user.is_ghost });
+          toast.success(`User ${action}ed successfully`);
+          fetchData();
+        } catch {
+          toast.error(`Failed to ${action} user`);
+        }
+      },
+    });
   };
 
-  const handleBlockToggle = async (user: UserAdminInfo) => {
+  const handleBlockToggle = (user: UserAdminInfo) => {
     const next = !user.is_blocked;
-    const confirm = window.confirm(
-      next
-        ? `Block @${user.username}? They will lose access.`
-        : `Unblock @${user.username}?`
-    );
-    if (!confirm) return;
-
-    try {
-      await api.put(`/admin/users/${user.id}/toggle-block`);
-      toast.success(next ? 'User blocked' : 'User unblocked');
-      fetchData();
-    } catch (error: any) {
-      toast.error(error.response?.data?.error || 'Failed to update block status');
-    }
+    setConfirmDialog({
+      title: next ? 'Block user' : 'Unblock user',
+      body: next
+        ? `Block @${user.username}? They will lose access immediately.`
+        : `Unblock @${user.username}?`,
+      confirmLabel: next ? 'Block' : 'Unblock',
+      onConfirm: async () => {
+        try {
+          await api.put(`/admin/users/${user.id}/toggle-block`);
+          toast.success(next ? 'User blocked' : 'User unblocked');
+          fetchData();
+        } catch (error: any) {
+          toast.error(error.response?.data?.error || 'Failed to update block status');
+        }
+      },
+    });
   };
 
-  const handleWarnUser = async (user: UserAdminInfo) => {
-    const message = window.prompt(
-      `Warning message for @${user.username}:`,
-      'You have received an official warning from Puurga Super Admin. Please follow the community guidelines.'
-    );
-    if (message === null) return;
-    if (!message.trim()) {
+  const handleWarnUser = (user: UserAdminInfo) => {
+    setWarnDialog({
+      user,
+      message:
+        'You have received an official warning from Puurga Super Admin. Please follow the community guidelines.',
+    });
+  };
+
+  const submitWarnUser = async () => {
+    if (!warnDialog) return;
+    const message = warnDialog.message.trim();
+    if (!message) {
       toast.error('Warning message cannot be empty');
       return;
     }
-
     try {
-      await api.post(`/admin/users/${user.id}/warn`, { message: message.trim() });
-      toast.success(`Warning sent to @${user.username}`);
+      await api.post(`/admin/users/${warnDialog.user.id}/warn`, { message });
+      toast.success(`Warning sent to @${warnDialog.user.username}`);
+      setWarnDialog(null);
     } catch (error: any) {
       toast.error(error.response?.data?.error || 'Failed to send warning');
     }
@@ -773,61 +806,78 @@ const SuperAdmin: React.FC = () => {
   };
 
 
-  const handleBulkGhost = async (ghost: boolean) => {
+  const handleBulkGhost = (ghost: boolean) => {
     if (selectedUserIds.length === 0) return;
     const action = ghost ? 'ghost' : 'unghost';
-    if (!window.confirm(`Are you sure you want to bulk ${action} ${selectedUserIds.length} users?`)) return;
-
-    try {
-      setRefreshing(true);
-      await api.post('/admin/users/bulk-update', { 
-        ids: selectedUserIds, 
-        updates: { is_ghost: ghost } 
-      });
-      toast.success(`Bulk ${action} successful`);
-      fetchData();
-    } catch (error: any) {
-      toast.error('Bulk operation failed');
-    } finally {
-      setRefreshing(false);
-    }
+    setConfirmDialog({
+      title: `Bulk ${action}`,
+      body: `Apply ${action} to ${selectedUserIds.length} selected users?`,
+      confirmLabel: action === 'ghost' ? 'Ghost all' : 'Unghost all',
+      onConfirm: async () => {
+        try {
+          setRefreshing(true);
+          await api.post('/admin/users/bulk-update', {
+            ids: selectedUserIds,
+            updates: { is_ghost: ghost },
+          });
+          toast.success(`Bulk ${action} successful`);
+          fetchData();
+        } catch {
+          toast.error('Bulk operation failed');
+        } finally {
+          setRefreshing(false);
+        }
+      },
+    });
   };
 
-  const handleBulkResetPassword = async () => {
+  const handleBulkResetPassword = () => {
     if (selectedUserIds.length === 0) return;
-    const newPass = prompt(`Enter a new temporary password for ${selectedUserIds.length} users:`);
-    if (!newPass) return;
-    if (newPass.length < 6) {
+    setBulkPasswordValue('');
+    setBulkPasswordDialog(true);
+  };
+
+  const submitBulkResetPassword = async () => {
+    if (bulkPasswordValue.length < 6) {
       toast.error('Password must be at least 6 characters');
       return;
     }
-
     try {
       setRefreshing(true);
-      await api.post('/admin/users/bulk-reset-password', { 
-        ids: selectedUserIds, 
-        password: newPass 
+      await api.post('/admin/users/bulk-reset-password', {
+        ids: selectedUserIds,
+        password: bulkPasswordValue,
       });
       toast.success('Bulk password reset complete');
+      setBulkPasswordDialog(false);
+      setBulkPasswordValue('');
       fetchData();
-    } catch (error: any) {
+    } catch {
       toast.error('Bulk password reset failed');
     } finally {
       setRefreshing(false);
     }
   };
 
-  const handleBulkDelete = async () => {
+  const handleBulkDelete = () => {
     if (selectedUserIds.length === 0) return;
-    const confirm = prompt(`To delete ${selectedUserIds.length} users permanently, type "DELETE ALL"`);
-    if (confirm !== 'DELETE ALL') return;
+    setBulkDeleteConfirm('');
+    setShowBulkDeleteDialog(true);
+  };
 
+  const submitBulkDelete = async () => {
+    if (bulkDeleteConfirm !== 'DELETE ALL') {
+      toast.error('Type DELETE ALL to confirm');
+      return;
+    }
     try {
       setRefreshing(true);
       await api.post('/admin/users/bulk-delete', { ids: selectedUserIds });
       toast.success(`Permanently deleted ${selectedUserIds.length} users`);
+      setShowBulkDeleteDialog(false);
+      setBulkDeleteConfirm('');
       fetchData();
-    } catch (error: any) {
+    } catch {
       toast.error('Bulk deletion failed');
     } finally {
       setRefreshing(false);
@@ -915,7 +965,7 @@ const SuperAdmin: React.FC = () => {
                 const data = activeTab === 'users' ? users : activeTab === 'logs' ? auditLogs : systemLogs;
                 exportToJSON(data, `${activeTab}_full_export`);
               }}
-              className="p-2.5 bg-accent/10 border border-accent/25 text-accent rounded-xl hover:bg-accent hover:text-black transition-all flex items-center gap-2"
+              className="p-2.5 bg-accent/10 border border-accent/25 text-accent rounded-xl hover:bg-foreground hover:text-background transition-all flex items-center gap-2"
             >
               <Download size={16} />
               <span className="hidden sm:inline font-bold uppercase text-xs">Export</span>
@@ -943,7 +993,7 @@ const SuperAdmin: React.FC = () => {
         </div>
 
         {/* Stats Grid */}
-        <div className="sa-stats-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="sa-stats-grid grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <StatCard 
             title="Total Citizens" 
             value={stats?.totalUsers || 0} 
@@ -958,6 +1008,13 @@ const SuperAdmin: React.FC = () => {
             color="green-500"
           />
           <StatCard 
+            title="Certified" 
+            value={stats?.certifiedUsers ?? certifiedUsers.length} 
+            icon={BadgeCheck} 
+            description="Live verified badges"
+            color="blue-500"
+          />
+          <StatCard 
             title="Total Posts" 
             value={stats?.totalPosts || 0} 
             icon={Layers} 
@@ -970,7 +1027,7 @@ const SuperAdmin: React.FC = () => {
             value={stats?.totalPurges || 0} 
             icon={Ghost} 
             description="System purification level"
-            color="purple-500"
+            color="blue-500"
           />
         </div>
 
@@ -980,7 +1037,7 @@ const SuperAdmin: React.FC = () => {
             onClick={() => setActiveTab('users')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all text-sm whitespace-nowrap ${
               activeTab === 'users'
-                ? 'bg-accent text-black'
+                ? 'bg-foreground text-background'
                 : 'bg-background-secondary border border-border text-muted hover:text-foreground'
             }`}
           >
@@ -991,7 +1048,7 @@ const SuperAdmin: React.FC = () => {
             onClick={() => setActiveTab('certs')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all text-sm whitespace-nowrap ${
               activeTab === 'certs'
-                ? 'bg-accent text-black'
+                ? 'bg-foreground text-background'
                 : 'bg-background-secondary border border-border text-muted hover:text-foreground'
             }`}
           >
@@ -1002,7 +1059,7 @@ const SuperAdmin: React.FC = () => {
             onClick={() => setActiveTab('analytics')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all text-sm whitespace-nowrap ${
               activeTab === 'analytics'
-                ? 'bg-accent text-black'
+                ? 'bg-foreground text-background'
                 : 'bg-background-secondary border border-border text-muted hover:text-foreground'
             }`}
           >
@@ -1013,7 +1070,7 @@ const SuperAdmin: React.FC = () => {
             onClick={() => setActiveTab('logs')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold transition-all text-sm whitespace-nowrap ${
               activeTab === 'logs'
-                ? 'bg-accent text-black'
+                ? 'bg-foreground text-background'
                 : 'bg-background-secondary border border-border text-muted hover:text-foreground'
             }`}
           >
@@ -1037,6 +1094,88 @@ const SuperAdmin: React.FC = () => {
 
         {activeTab === 'certs' && (
           <div className="space-y-4">
+            <div className="rounded-2xl border border-border bg-card p-5">
+              <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-foreground mb-1">
+                    Granted certifications
+                    <span className="ml-2 text-sm font-semibold text-muted tabular-nums">
+                      ({certifiedUsers.length})
+                    </span>
+                  </h2>
+                  <p className="text-sm text-muted">
+                    Citizens who already hold a live badge — loaded live from Postgres.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('users');
+                    setStatusFilter('certified');
+                    setPage(1);
+                  }}
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-border text-xs font-bold uppercase tracking-wider text-muted hover:text-foreground"
+                >
+                  <BadgeCheck size={14} />
+                  Open certified filter
+                </button>
+              </div>
+
+              {certRequestsLoading ? (
+                <div className="py-8 flex justify-center">
+                  <RefreshCcw className="animate-spin text-accent" size={22} />
+                </div>
+              ) : certifiedUsers.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted">
+                  No certified citizens yet.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {certifiedUsers.map((u) => (
+                    <div
+                      key={u.id}
+                      className="rounded-2xl border border-border/70 bg-background/40 p-4 flex items-center gap-3"
+                    >
+                      <img
+                        src={
+                          u.avatar_url ||
+                          `https://ui-avatars.com/api/?name=${u.username || 'U'}&background=random`
+                        }
+                        alt=""
+                        className="w-11 h-11 rounded-xl object-cover border border-border shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <p className="font-bold text-foreground truncate">
+                            {u.full_name || u.username}
+                          </p>
+                          <CertificationBadges
+                            certificationSlug={u.certification_slug}
+                            logoCertified={u.logo_certified}
+                            size="sm"
+                          />
+                        </div>
+                        <p className="text-xs text-muted truncate">@{u.username}</p>
+                        <p className="text-[11px] text-muted mt-0.5">
+                          {getCertification(u.certification_slug)?.title ||
+                            (u.logo_certified ? 'Official logo' : 'Certified')}
+                          {' · '}
+                          <span className="tabular-nums">{Number(u.posts_count || 0)} posts</span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUser(u)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-border text-[10px] font-bold uppercase tracking-wider text-muted hover:text-foreground"
+                      >
+                        Manage
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="rounded-2xl border border-border bg-card p-5">
               <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 mb-4">
                 <div>
@@ -1186,7 +1325,14 @@ const SuperAdmin: React.FC = () => {
                           <button
                             type="button"
                             disabled={reviewingCertId === req.id}
-                            onClick={() => handleReviewCertRequest(req.id, 'reject')}
+                            onClick={() =>
+                              setConfirmDialog({
+                                title: 'Decline certification',
+                                body: 'Decline this certification request?',
+                                confirmLabel: 'Decline',
+                                onConfirm: () => handleReviewCertRequest(req.id, 'reject'),
+                              })
+                            }
                             className="px-3 py-2 rounded-xl border border-red-500/40 text-red-400 text-xs font-bold disabled:opacity-50"
                           >
                             Decline
@@ -1212,7 +1358,7 @@ const SuperAdmin: React.FC = () => {
                   type="button"
                   onClick={() => saveCertPricing()}
                   disabled={pricingSaving || certPricing.length === 0}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent text-black text-xs font-bold uppercase tracking-wider disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-foreground text-background text-xs font-bold uppercase tracking-wider disabled:opacity-50"
                 >
                   {pricingSaving ? <RefreshCcw size={14} className="animate-spin" /> : <Save size={14} />}
                   Save prices
@@ -1324,10 +1470,7 @@ const SuperAdmin: React.FC = () => {
             <div className="rounded-2xl border border-dashed border-accent/30 bg-accent/5 p-4 text-sm text-muted">
               Users buy from <span className="text-foreground font-semibold">Profile → Verified</span>
               {' '}with points, Visa/Mastercard, or Mobile Money RDC (Airtel, M-Pesa, Orange, Africell).
-              Run{' '}
-              <code className="text-[11px] text-accent">20260725_user_certifications.sql</code>,{' '}
-              <code className="text-[11px] text-accent">20260725_certification_requests.sql</code> and{' '}
-              <code className="text-[11px] text-accent">20260725_certification_pricing_payments.sql</code>.
+              All Super Admin cert menus read and write live Postgres data.
             </div>
           </div>
         )}        {activeTab === 'users' && (
@@ -1349,13 +1492,16 @@ const SuperAdmin: React.FC = () => {
 
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2 p-1 bg-background-secondary rounded-xl border border-border">
-                {['all', 'active', 'ghosted', 'blocked'].map((status) => (
+                {['all', 'active', 'certified', 'ghosted', 'blocked'].map((status) => (
                   <button
                     key={status}
-                    onClick={() => setStatusFilter(status)}
+                    onClick={() => {
+                      setPage(1);
+                      setStatusFilter(status);
+                    }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${
                       statusFilter === status
-                        ? 'bg-accent text-black'
+                        ? 'bg-foreground text-background'
                         : 'text-muted hover:text-foreground'
                     }`}
                   >
@@ -1835,7 +1981,7 @@ const SuperAdmin: React.FC = () => {
                         </td>
                         <td className="px-6 py-4">
                            <button
-                            onClick={() => alert(log.stack)}
+                            onClick={() => setStackViewer(log.stack || 'No stack available')}
                             className="text-[10px] font-bold text-accent hover:underline uppercase tracking-widest"
                            >
                             View Stack
@@ -1914,7 +2060,7 @@ const SuperAdmin: React.FC = () => {
             >
               <div className="bg-card border border-border rounded-2xl p-3 flex items-center justify-between gap-4 shadow-lg">
                 <div className="flex items-center gap-4 px-4 border-r border-border mr-2">
-                  <div className="bg-accent text-black w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs">
+                  <div className="bg-foreground text-background w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs">
                     {selectedUserIds.length}
                   </div>
                   <div>
@@ -1931,19 +2077,25 @@ const SuperAdmin: React.FC = () => {
                     <Ghost size={14} /> Bulk Ghost
                   </button>
                   <button
-                    onClick={async () => {
-                      if (!window.confirm(`Block ${selectedUserIds.length} users?`)) return;
-                      try {
-                        await api.post('/admin/users/bulk-update', {
-                          ids: selectedUserIds,
-                          updates: { is_blocked: true },
-                        });
-                        toast.success('Users blocked');
-                        fetchData();
-                      } catch {
-                        toast.error('Bulk block failed');
-                      }
-                    }}
+                    onClick={() =>
+                      setConfirmDialog({
+                        title: 'Bulk block',
+                        body: `Block ${selectedUserIds.length} selected users?`,
+                        confirmLabel: 'Block all',
+                        onConfirm: async () => {
+                          try {
+                            await api.post('/admin/users/bulk-update', {
+                              ids: selectedUserIds,
+                              updates: { is_blocked: true },
+                            });
+                            toast.success('Users blocked');
+                            fetchData();
+                          } catch {
+                            toast.error('Bulk block failed');
+                          }
+                        },
+                      })
+                    }
                     className="flex-1 p-2 bg-orange-500/10 text-orange-600 rounded-lg font-bold text-xs uppercase hover:bg-orange-500 hover:text-black transition-all flex items-center justify-center gap-2"
                   >
                     <Ban size={14} /> Bulk Block
@@ -1956,7 +2108,7 @@ const SuperAdmin: React.FC = () => {
                   </button>
                   <button
                     onClick={() => exportToCSV(users.filter(u => selectedUserIds.includes(u.id)), 'selected_citizens')}
-                    className="p-2 bg-accent/10 text-accent rounded-lg font-bold text-xs uppercase hover:bg-accent hover:text-black transition-all flex items-center justify-center gap-2"
+                    className="p-2 bg-accent/10 text-accent rounded-lg font-bold text-xs uppercase hover:bg-foreground hover:text-background transition-all flex items-center justify-center gap-2"
                     title="Export Selected to CSV"
                   >
                     <Download size={14} />
@@ -1999,6 +2151,158 @@ const SuperAdmin: React.FC = () => {
           />
         )}
       </AnimatePresence>
+
+      {confirmDialog && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <h3 className="text-sm font-bold text-foreground">{confirmDialog.title}</h3>
+            <p className="mt-2 text-sm text-muted-light">{confirmDialog.body}</p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-bold uppercase text-muted hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const run = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await run();
+                }}
+                className="rounded-lg bg-foreground px-3 py-2 text-xs font-bold uppercase text-background"
+              >
+                {confirmDialog.confirmLabel || 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {warnDialog && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <h3 className="text-sm font-bold text-foreground">
+              Warn @{warnDialog.user.username}
+            </h3>
+            <textarea
+              value={warnDialog.message}
+              onChange={(e) =>
+                setWarnDialog({ ...warnDialog, message: e.target.value })
+              }
+              rows={4}
+              className="mt-3 w-full rounded-lg border border-input-border bg-input/50 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setWarnDialog(null)}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-bold uppercase text-muted hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitWarnUser}
+                className="rounded-lg bg-foreground px-3 py-2 text-xs font-bold uppercase text-background"
+              >
+                Send warning
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bulkPasswordDialog && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <h3 className="text-sm font-bold text-foreground">
+              Bulk password reset ({selectedUserIds.length})
+            </h3>
+            <input
+              type="text"
+              value={bulkPasswordValue}
+              onChange={(e) => setBulkPasswordValue(e.target.value)}
+              placeholder="Temporary password (min 6 chars)"
+              className="mt-3 w-full rounded-lg border border-input-border bg-input/50 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent"
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkPasswordDialog(false)}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-bold uppercase text-muted hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitBulkResetPassword}
+                className="rounded-lg bg-foreground px-3 py-2 text-xs font-bold uppercase text-background"
+              >
+                Reset passwords
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showBulkDeleteDialog && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <h3 className="text-sm font-bold text-foreground">
+              Delete {selectedUserIds.length} users
+            </h3>
+            <p className="mt-2 text-sm text-muted-light">
+              Type <span className="font-mono font-bold">DELETE ALL</span> to confirm.
+            </p>
+            <input
+              type="text"
+              value={bulkDeleteConfirm}
+              onChange={(e) => setBulkDeleteConfirm(e.target.value)}
+              className="mt-3 w-full rounded-lg border border-red-500/30 bg-input/50 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-red-500/40"
+            />
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowBulkDeleteDialog(false)}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-bold uppercase text-muted hover:text-foreground"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={submitBulkDelete}
+                disabled={bulkDeleteConfirm !== 'DELETE ALL'}
+                className="rounded-lg bg-red-500 px-3 py-2 text-xs font-bold uppercase text-white disabled:opacity-50"
+              >
+                Delete permanently
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stackViewer !== null && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-5 shadow-xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h3 className="text-sm font-bold text-foreground">Stack trace</h3>
+              <button
+                type="button"
+                onClick={() => setStackViewer(null)}
+                className="text-muted hover:text-foreground"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <pre className="max-h-[60vh] overflow-auto rounded-lg bg-black/30 p-3 text-[11px] text-muted-light whitespace-pre-wrap">
+              {stackViewer}
+            </pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
